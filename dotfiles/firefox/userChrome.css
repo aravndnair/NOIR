@@ -1,0 +1,96 @@
+/* NOIR — Monochrome Sharp-Edge Firefox UI */
+:root {
+    --noir-obsidian: #080808;
+    --noir-graphite: #171717;
+    --noir-charcoal: #343434;
+    --noir-midgrey:  #777777;
+    --noir-ivory:    #E8E8E5;
+    --noir-white:    #FFFFFF;
+
+    --toolbar-bgcolor: var(--noir-obsidian) !important;
+    --toolbar-color: var(--noir-ivory) !important;
+    --lwt-accent-color: var(--noir-obsidian) !important;
+    --lwt-text-color: var(--noir-ivory) !important;
+    --toolbar-field-background-color: var(--noir-graphite) !important;
+    --toolbar-field-color: var(--noir-ivory) !important;
+    --toolbar-field-border-color: var(--noir-charcoal) !important;
+    --toolbar-field-focus-background-color: var(--noir-graphite) !important;
+    --toolbar-field-focus-color: var(--noir-white) !important;
+    --toolbar-field-focus-border-color: var(--noir-ivory) !important;
+    --urlbar-box-bgcolor: var(--noir-graphite) !important;
+    --arrowpanel-background: var(--noir-obsidian) !important;
+    --arrowpanel-color: var(--noir-ivory) !important;
+    --arrowpanel-border-color: var(--noir-charcoal) !important;
+    --focus-outline-color: var(--noir-ivory) !important;
+    --tab-border-radius: 0px !important;
+    --toolbarbutton-border-radius: 0px !important;
+}
+
+/* Force razor-sharp 0px corners across tabs, URL bar, buttons, and menus */
+* {
+    border-radius: 0px !important;
+    box-shadow: none !important;
+}
+
+#navigator-toolbox {
+    background-color: var(--noir-obsidian) !important;
+    border-bottom: 1px solid var(--noir-charcoal) !important;
+}
+
+/* Tabs */
+.tabbrowser-tab {
+    color: var(--noir-midgrey) !important;
+    font-family: "Noto Sans", sans-serif !important;
+}
+
+.tab-background {
+    border-radius: 0px !important;
+    border: 1px solid transparent !important;
+    background: transparent !important;
+}
+
+.tabbrowser-tab[selected="true"] {
+    color: var(--noir-white) !important;
+}
+
+.tabbrowser-tab[selected="true"] .tab-background {
+    background-color: var(--noir-graphite) !important;
+    border: 1px solid var(--noir-charcoal) !important;
+    border-top: 2px solid var(--noir-ivory) !important;
+}
+
+.tabbrowser-tab:hover:not([selected="true"]) .tab-background {
+    background-color: #111111 !important;
+}
+
+/* URL Bar */
+#urlbar-background {
+    background-color: var(--noir-graphite) !important;
+    border: 1px solid var(--noir-charcoal) !important;
+    border-radius: 0px !important;
+}
+
+#urlbar[focused="true"] > #urlbar-background {
+    border: 1px solid var(--noir-ivory) !important;
+}
+
+#urlbar-input {
+    font-family: "Noto Sans Mono", monospace !important;
+    font-size: 12px !important;
+    color: var(--noir-ivory) !important;
+}
+
+/* Dropdown & Popups */
+.urlbarView {
+    background-color: var(--noir-obsidian) !important;
+    border-top: 1px solid var(--noir-charcoal) !important;
+}
+
+.urlbarView-row[selected] {
+    background-color: var(--noir-ivory) !important;
+    color: var(--noir-obsidian) !important;
+}
+
+.urlbarView-row[selected] * {
+    color: var(--noir-obsidian) !important;
+}

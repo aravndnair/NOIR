@@ -1,0 +1,362 @@
+import Quickshell
+import QtQuick
+import QtQuick.Layouts
+import "../config"
+import "../components"
+import "../services"
+
+PanelWindow {
+    id: qsWindow
+
+    property bool open: false
+    property bool minimized: false
+
+    anchors.top: true
+    anchors.right: true
+    margins.top: minimized ? 48 : 8
+    margins.right: minimized ? 0 : 12
+    exclusiveZone: 0
+
+    implicitWidth: 320
+    implicitHeight: 290
+    color: "transparent"
+
+    mask: Region {
+        item: container
+    }
+
+    NoirSurface {
+        id: container
+        anchors.top: parent.top
+        anchors.right: parent.right
+        clip: true
+
+        active: qsHover.hovered || qsWindow.open
+
+        width: qsWindow.minimized
+            ? 18
+            : (qsWindow.open ? 304 : (qsHover.hovered ? 244 : 236))
+        height: qsWindow.minimized
+            ? 34
+            : (qsWindow.open ? 256 : 32)
+
+        Behavior on width {
+            SpringAnimation { spring: 4.5; damping: 0.32; epsilon: 0.25 }
+        }
+
+        Behavior on height {
+            SpringAnimation { spring: 4.5; damping: 0.32; epsilon: 0.25 }
+        }
+
+        HoverHandler {
+            id: qsHover
+        }
+
+        // Minimized edge tab (sits below window buttons; click to restore)
+        Item {
+            anchors.fill: parent
+            visible: qsWindow.minimized
+
+            NoirText {
+                anchors.centerIn: parent
+                text: "‹"
+                variant: "mono"
+                highlight: qsHover.hovered
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: qsWindow.minimized = false
+            }
+        }
+
+        // Normal top compact status bar
+        Item {
+            id: topStrip
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 32
+            visible: !qsWindow.minimized
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                cursorShape: Qt.PointingHandCursor
+                onClicked: mouse => {
+                    if (mouse.button === Qt.RightButton) {
+                        qsWindow.open = false;
+                        qsWindow.minimized = true;
+                    } else {
+                        qsWindow.open = !qsWindow.open;
+                        if (qsWindow.open) ControlService.refresh();
+                    }
+                }
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.spaceSm
+                anchors.rightMargin: Theme.spaceMd
+                spacing: Theme.spaceSm
+
+                // Tiny 1-click minimize button ("—")
+                Item {
+                    Layout.preferredWidth: 18
+                    Layout.preferredHeight: 20
+
+                    NoirText {
+                        anchors.centerIn: parent
+                        text: "—"
+                        variant: "mono"
+                        font.pixelSize: 10
+                        highlight: minMouse.containsMouse
+                        muted: !minMouse.containsMouse
+                    }
+
+                    MouseArea {
+                        id: minMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            qsWindow.open = false;
+                            qsWindow.minimized = true;
+                        }
+                    }
+                }
+
+                Rectangle { width: 1; height: 10; color: Theme.borderSubtle }
+
+                NoirText {
+                    text: ControlService.wifiEnabled ? "WIFI" : "NO-NET"
+                    variant: "label"
+                    highlight: ControlService.wifiEnabled
+                }
+
+                Rectangle { width: 1; height: 10; color: Theme.borderSubtle }
+
+                NoirText {
+                    text: "BT"
+                    variant: "label"
+                    highlight: ControlService.btEnabled
+                }
+
+                Rectangle { width: 1; height: 10; color: Theme.borderSubtle }
+
+                NoirText {
+                    text: OsdService.muted ? "MUTE" : (OsdService.volumePercent + "%")
+                    variant: "mono"
+                    font.pixelSize: 11
+                    muted: OsdService.muted
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Rectangle { width: 1; height: 10; color: Theme.borderSubtle }
+
+                NoirText {
+                    text: (ControlService.batteryCharging ? "+" : "") + ControlService.batteryPercent + "%"
+                    variant: "mono"
+                    font.pixelSize: 11
+                    highlight: ControlService.batteryCharging
+                }
+            }
+        }
+
+        // Expanded Quick Settings drawer
+        ColumnLayout {
+            id: drawer
+            anchors.top: topStrip.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: Theme.spaceMd
+            anchors.rightMargin: Theme.spaceMd
+            anchors.bottomMargin: Theme.spaceMd
+            spacing: Theme.spaceMd
+
+            opacity: (qsWindow.open && !qsWindow.minimized) ? 1.0 : 0.0
+            visible: opacity > 0.01
+
+            Behavior on opacity {
+                NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: Theme.borderSubtle
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceSm
+
+                Repeater {
+                    model: [
+                        { id: "wifi", title: "WI-FI", sub: ControlService.wifiSsid, on: ControlService.wifiEnabled },
+                        { id: "bt",   title: "BT",    sub: ControlService.btEnabled ? "ON" : "OFF", on: ControlService.btEnabled },
+                        { id: "dnd",  title: "DND",   sub: ControlService.dndEnabled ? "ON" : "OFF", on: ControlService.dndEnabled }
+                    ]
+
+                    Rectangle {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 54
+                        radius: Theme.radiusSharp
+                        color: modelData.on ? Theme.ivory : (tileMouse.containsMouse ? Theme.graphite : Theme.obsidian)
+                        border.width: 1
+                        border.color: modelData.on ? Theme.pureWhite : (tileMouse.containsMouse ? Theme.ivory : Theme.charcoal)
+
+                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
+
+                            NoirText {
+                                text: modelData.title
+                                variant: "label"
+                                color: modelData.on ? Theme.obsidian : Theme.ivory
+                            }
+
+                            NoirText {
+                                text: modelData.sub
+                                variant: "mono"
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                                color: modelData.on ? Theme.charcoal : Theme.midGrey
+                            }
+                        }
+
+                        MouseArea {
+                            id: tileMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (modelData.id === "wifi") ControlService.toggleWifi();
+                                else if (modelData.id === "bt") ControlService.toggleBluetooth();
+                                else if (modelData.id === "dnd") ControlService.toggleDnd();
+                            }
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    NoirText {
+                        text: OsdService.muted ? "VOLUME // MUTED" : "VOLUME"
+                        variant: "label"
+                        highlight: !OsdService.muted
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: ControlService.toggleMute()
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    NoirText {
+                        text: OsdService.muted ? "0%" : (OsdService.volumePercent + "%")
+                        variant: "mono"
+                        font.pixelSize: 11
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 14
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width; height: 4
+                        color: Theme.charcoal
+                    }
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.round(parent.width * (OsdService.muted ? 0 : OsdService.volume))
+                        height: 4
+                        color: Theme.ivory
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onPressed: mouse => ControlService.setVolume((mouse.x / width) * 100)
+                        onPositionChanged: mouse => {
+                            if (pressed) ControlService.setVolume((mouse.x / width) * 100);
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    NoirText { text: "BRIGHTNESS"; variant: "label"; highlight: true }
+                    Item { Layout.fillWidth: true }
+                    NoirText {
+                        text: ControlService.brightnessPercent + "%"
+                        variant: "mono"
+                        font.pixelSize: 11
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 14
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width; height: 4
+                        color: Theme.charcoal
+                    }
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.round(parent.width * (ControlService.brightnessPercent / 100.0))
+                        height: 4
+                        color: Theme.ivory
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onPressed: mouse => ControlService.setBrightness((mouse.x / width) * 100)
+                        onPositionChanged: mouse => {
+                            if (pressed) ControlService.setBrightness((mouse.x / width) * 100);
+                        }
+                    }
+                }
+            }
+
+            Item { Layout.fillHeight: true }
+
+            RowLayout {
+                Layout.fillWidth: true
+                NoirText {
+                    text: ControlService.batteryCharging ? "POWER // CHARGING" : "POWER // ON BATTERY"
+                    variant: "label"
+                }
+                Item { Layout.fillWidth: true }
+                NoirText {
+                    text: ControlService.batteryPercent + "%"
+                    variant: "mono"
+                    font.pixelSize: 11
+                }
+            }
+        }
+    }
+}
