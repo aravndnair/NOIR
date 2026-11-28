@@ -50,3 +50,8 @@ hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd("playerctl previous"),   { locked = tr
 -- Minimize / restore windows using a hidden scratchpad
 hl.bind(mainMod .. " + Shift + S", hl.dsp.window.move({ workspace = "special:minimized" }))
 hl.bind(mainMod .. " + S",         hl.dsp.workspace.toggle_special("minimized"))
+
+-- NOIR screenshots (region & fullscreen -> clipboard + ~/Pictures/Screenshots)
+hl.bind("Print",                    hl.dsp.exec_cmd("noir-shot region"))
+hl.bind(mainMod .. " + Shift + P",  hl.dsp.exec_cmd("noir-shot region"))
+hl.bind(mainMod .. " + Print",      hl.dsp.exec_cmd("noir-shot full"))

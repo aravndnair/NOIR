@@ -10,6 +10,13 @@ PanelWindow {
 
     property bool open: false
     property bool minimized: false
+    property string pendingPower: ""
+
+    Timer {
+        id: confirmResetTimer
+        interval: 3000
+        onTriggered: qsWindow.pendingPower = ""
+    }
 
     anchors.top: true
     anchors.right: true
@@ -18,7 +25,7 @@ PanelWindow {
     exclusiveZone: 0
 
     implicitWidth: 320
-    implicitHeight: 290
+    implicitHeight: 340
     color: "transparent"
 
     mask: Region {
@@ -38,7 +45,7 @@ PanelWindow {
             : (qsWindow.open ? 304 : (qsHover.hovered ? 244 : 236))
         height: qsWindow.minimized
             ? 34
-            : (qsWindow.open ? 256 : 32)
+            : (qsWindow.open ? 304 : 32)
 
         Behavior on width {
             SpringAnimation { spring: 4.5; damping: 0.32; epsilon: 0.25 }
@@ -52,7 +59,7 @@ PanelWindow {
             id: qsHover
         }
 
-        // Minimized edge tab (sits below window buttons; click to restore)
+        // Minimized edge tab
         Item {
             anchors.fill: parent
             visible: qsWindow.minimized
@@ -87,9 +94,11 @@ PanelWindow {
                 onClicked: mouse => {
                     if (mouse.button === Qt.RightButton) {
                         qsWindow.open = false;
+                        qsWindow.pendingPower = "";
                         qsWindow.minimized = true;
                     } else {
                         qsWindow.open = !qsWindow.open;
+                        qsWindow.pendingPower = "";
                         if (qsWindow.open) ControlService.refresh();
                     }
                 }
@@ -101,7 +110,6 @@ PanelWindow {
                 anchors.rightMargin: Theme.spaceMd
                 spacing: Theme.spaceSm
 
-                // Tiny 1-click minimize button ("—")
                 Item {
                     Layout.preferredWidth: 18
                     Layout.preferredHeight: 20
@@ -122,6 +130,7 @@ PanelWindow {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             qsWindow.open = false;
+                            qsWindow.pendingPower = "";
                             qsWindow.minimized = true;
                         }
                     }
@@ -190,6 +199,7 @@ PanelWindow {
                 color: Theme.borderSubtle
             }
 
+            // WI-FI, BT, DND toggle tiles
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Theme.spaceSm
@@ -204,7 +214,7 @@ PanelWindow {
                     Rectangle {
                         required property var modelData
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 54
+                        Layout.preferredHeight: 52
                         radius: Theme.radiusSharp
                         color: modelData.on ? Theme.ivory : (tileMouse.containsMouse ? Theme.graphite : Theme.obsidian)
                         border.width: 1
@@ -248,9 +258,10 @@ PanelWindow {
                 }
             }
 
+            // Volume slider
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 5
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -277,73 +288,119 @@ PanelWindow {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 14
 
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width; height: 4
-                        color: Theme.charcoal
-                    }
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.round(parent.width * (OsdService.muted ? 0 : OsdService.volume))
-                        height: 4
-                        color: Theme.ivory
-                    }
+                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 4; color: Theme.charcoal }
+                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: Math.round(parent.width * (OsdService.muted ? 0 : OsdService.volume)); height: 4; color: Theme.ivory }
 
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onPressed: mouse => ControlService.setVolume((mouse.x / width) * 100)
-                        onPositionChanged: mouse => {
-                            if (pressed) ControlService.setVolume((mouse.x / width) * 100);
-                        }
+                        onPositionChanged: mouse => { if (pressed) ControlService.setVolume((mouse.x / width) * 100); }
                     }
                 }
             }
 
+            // Brightness slider
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 5
 
                 RowLayout {
                     Layout.fillWidth: true
                     NoirText { text: "BRIGHTNESS"; variant: "label"; highlight: true }
                     Item { Layout.fillWidth: true }
-                    NoirText {
-                        text: ControlService.brightnessPercent + "%"
-                        variant: "mono"
-                        font.pixelSize: 11
-                    }
+                    NoirText { text: ControlService.brightnessPercent + "%"; variant: "mono"; font.pixelSize: 11 }
                 }
 
                 Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 14
 
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width; height: 4
-                        color: Theme.charcoal
-                    }
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.round(parent.width * (ControlService.brightnessPercent / 100.0))
-                        height: 4
-                        color: Theme.ivory
-                    }
+                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 4; color: Theme.charcoal }
+                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: Math.round(parent.width * (ControlService.brightnessPercent / 100.0)); height: 4; color: Theme.ivory }
 
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onPressed: mouse => ControlService.setBrightness((mouse.x / width) * 100)
-                        onPositionChanged: mouse => {
-                            if (pressed) ControlService.setBrightness((mouse.x / width) * 100);
+                        onPositionChanged: mouse => { if (pressed) ControlService.setBrightness((mouse.x / width) * 100); }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: Theme.borderSubtle
+            }
+
+            // Sleek monochrome Power Row: LOCK · SLEEP · REBOOT · OFF
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Repeater {
+                    model: [
+                        { id: "lock",   label: "LOCK",   confirm: false },
+                        { id: "sleep",  label: "SLEEP",  confirm: false },
+                        { id: "reboot", label: "REBOOT", confirm: true  },
+                        { id: "off",    label: "OFF",    confirm: true  }
+                    ]
+
+                    Rectangle {
+                        required property var modelData
+                        readonly property bool isArmed: qsWindow.pendingPower === modelData.id
+
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 32
+                        radius: Theme.radiusSharp
+                        color: isArmed
+                            ? Theme.ivory
+                            : (pwrMouse.containsMouse ? Theme.graphite : Theme.obsidian)
+                        border.width: 1
+                        border.color: (isArmed || pwrMouse.containsMouse) ? Theme.ivory : Theme.charcoal
+                        scale: pwrMouse.pressed ? 0.94 : 1.0
+
+                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                        Behavior on scale { SpringAnimation { spring: 7.0; damping: 0.35; epsilon: 0.005 } }
+
+                        NoirText {
+                            anchors.centerIn: parent
+                            text: isArmed ? "SURE?" : modelData.label
+                            variant: "label"
+                            font.pixelSize: 9
+                            color: isArmed ? Theme.obsidian : (pwrMouse.containsMouse ? Theme.pureWhite : Theme.ivory)
+                        }
+
+                        MouseArea {
+                            id: pwrMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (modelData.confirm && !isArmed) {
+                                    qsWindow.pendingPower = modelData.id;
+                                    confirmResetTimer.restart();
+                                    return;
+                                }
+                                qsWindow.pendingPower = "";
+                                qsWindow.open = false;
+                                if (modelData.id === "lock") {
+                                    Quickshell.execDetached({ command: ["sh", "-c", "pidof hyprlock || hyprlock"] });
+                                } else if (modelData.id === "sleep") {
+                                    Quickshell.execDetached({ command: ["systemctl", "suspend"] });
+                                } else if (modelData.id === "reboot") {
+                                    Quickshell.execDetached({ command: ["systemctl", "reboot"] });
+                                } else if (modelData.id === "off") {
+                                    Quickshell.execDetached({ command: ["systemctl", "poweroff"] });
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            Item { Layout.fillHeight: true }
-
+            // Battery status footer
             RowLayout {
                 Layout.fillWidth: true
                 NoirText {

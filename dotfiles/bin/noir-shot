@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -e
+
+DIR="$HOME/Pictures/Screenshots"
+mkdir -p "$DIR"
+FILE="$DIR/NOIR-$(date +%Y%m%d-%H%M%S).png"
+
+if [ "$1" = "full" ]; then
+    grim "$FILE"
+    wl-copy < "$FILE"
+    notify-send "NOIR // SHOT" "Fullscreen copied & saved"
+else
+    REGION=$(slurp -b 08080899 -c E8E8E5ff -w 1) || exit 0
+    grim -g "$REGION" "$FILE"
+    wl-copy < "$FILE"
+    notify-send "NOIR // SHOT" "Region copied & saved"
+fi
