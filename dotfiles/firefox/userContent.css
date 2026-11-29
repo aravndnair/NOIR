@@ -14,3 +14,14 @@
         border-color: #E8E8E5 !important;
     }
 }
+
+/* NOIR Font on Firefox internal pages */
+@-moz-document url("about:newtab"), url("about:home"), url-prefix("about:preferences") {
+  :root,
+  body,
+  button,
+  input {
+    font-family: "Noto Sans Mono", "Noto Sans", monospace !important;
+    letter-spacing: 0.02em;
+  }
+}

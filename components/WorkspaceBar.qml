@@ -1,4 +1,5 @@
 import Quickshell
+import Quickshell.Wayland
 import Quickshell.Hyprland
 import QtQuick
 import QtQuick.Layouts
@@ -6,6 +7,9 @@ import "../config"
 
 PanelWindow {
     id: wsWindow
+
+    WlrLayershell.layer: WlrLayer.Bottom
+    WlrLayershell.namespace: "noir-workspaces"
 
     anchors.top: true
     anchors.left: true

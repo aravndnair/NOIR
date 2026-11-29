@@ -94,3 +94,16 @@
 .urlbarView-row[selected] * {
     color: var(--noir-obsidian) !important;
 }
+
+/* NOIR Font */
+:root,
+window,
+#navigator-toolbox,
+#urlbar,
+.tabbrowser-tab,
+menupopup,
+menuitem,
+toolbarbutton {
+  font-family: "Noto Sans Mono", "Noto Sans", monospace !important;
+  letter-spacing: 0.02em;
+}

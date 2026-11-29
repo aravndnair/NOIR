@@ -1,0 +1,69 @@
+:root,
+.encore-dark-theme,
+.encore-dark-theme .encore-bright-accent-set {
+  --background-base: #080808 !important;
+  --background-highlight: #171717 !important;
+  --background-press: #242424 !important;
+  --background-elevated-base: #171717 !important;
+  --background-elevated-highlight: #242424 !important;
+  --background-elevated-press: #343434 !important;
+  --background-tinted-base: rgba(255, 255, 255, 0.06) !important;
+  --background-tinted-highlight: rgba(255, 255, 255, 0.12) !important;
+  --background-tinted-press: rgba(255, 255, 255, 0.18) !important;
+  --text-base: #E8E8E5 !important;
+  --text-subdued: #777777 !important;
+  --text-bright-accent: #FFFFFF !important;
+  --essential-base: #E8E8E5 !important;
+  --essential-subdued: #343434 !important;
+  --essential-bright-accent: #FFFFFF !important;
+  --decorative-base: #E8E8E5 !important;
+  --decorative-subdued: #343434 !important;
+}
+
+/* Remove colorful top gradients on playlists/albums */
+.main-entityHeader-backgroundColor,
+.main-actionBarBackground-background,
+.main-home-homeHeader {
+  background-color: #080808 !important;
+  background-image: none !important;
+}
+
+/* Sharp NOIR 0px corners & subtle 1px matte borders */
+.Root__main-view,
+.Root__nav-bar,
+.main-yourLibraryX-entryPoints,
+.main-card-card,
+.main-cardImage-imageWrapper,
+.main-cardImage-image,
+.main-entityHeader-image,
+input,
+button {
+  border-radius: 0px !important;
+}
+
+.Root__main-view,
+.main-yourLibraryX-entryPoints {
+  border: 1px solid #343434 !important;
+}
+
+.Root__now-playing-bar {
+  background-color: #080808 !important;
+  border-top: 1px solid #343434 !important;
+}
+
+/* NOIR Typography */
+:root,
+.encore-dark-theme {
+  --encore-body-font-stack: "Noto Sans Mono", "Noto Sans", monospace !important;
+  --encore-title-font-stack: "Noto Sans Mono", "Noto Sans", monospace !important;
+  --font-family: "Noto Sans Mono", "Noto Sans", monospace !important;
+}
+
+body,
+button,
+input,
+textarea,
+select {
+  font-family: "Noto Sans Mono", "Noto Sans", monospace !important;
+  letter-spacing: 0.02em;
+}

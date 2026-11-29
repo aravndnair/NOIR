@@ -1,4 +1,5 @@
 import Quickshell
+import Quickshell.Wayland
 import QtQuick
 import QtQuick.Layouts
 import "../config"
@@ -7,7 +8,9 @@ import "../components"
 PanelWindow {
     id: dockWindow
 
-    // Configurable orientation: "left" (vertical) or "bottom" (horizontal)
+    WlrLayershell.layer: WlrLayer.Bottom
+    WlrLayershell.namespace: "noir-dock"
+
     property string orientation: "left"
     readonly property bool isVertical: orientation === "left"
 
@@ -17,8 +20,7 @@ PanelWindow {
     margins.bottom: !isVertical ? 12 : 0
     exclusiveZone: 0
 
-    // Extra transparent room for the spring-animated hover tooltip
-    implicitWidth: isVertical ? 190 : 320
+    implicitWidth: isVertical ? 210 : 320
     implicitHeight: isVertical ? 320 : 100
     color: "transparent"
 
@@ -29,14 +31,13 @@ PanelWindow {
     property int hoveredIndex: -1
 
     readonly property var apps: [
-        { label: "TERMINAL", glyph: ">_", cmd: ["kitty"] },
-        { label: "BROWSER",  glyph: "◎",  cmd: ["firefox"] },
-        { label: "FILES",    glyph: "▤",  cmd: ["dolphin"] },
-        { label: "AUDIO",    glyph: "◈",  cmd: ["pavucontrol"] },
-        { label: "APPS",     glyph: "⊞",  cmd: ["wofi", "--show", "drun"] }
+        { label: "TERMINAL", icon: "terminal", cmd: ["kitty"] },
+        { label: "BROWSER",  icon: "browser",  cmd: ["firefox"] },
+        { label: "FILES",    icon: "files",    cmd: ["dolphin"] },
+        { label: "MUSIC",    icon: "music",    cmd: ["flatpak", "run", "com.spotify.Client"] },
+        { label: "APPS",     icon: "apps",     cmd: ["wofi", "--show", "drun"] }
     ]
 
-    // Main sharp NOIR dock container
     NoirSurface {
         id: dockFrame
         anchors.left: dockWindow.isVertical ? parent.left : undefined
@@ -48,7 +49,6 @@ PanelWindow {
         height: dockWindow.isVertical ? (apps.length * 46 + Theme.spaceMd * 2) : 52
         active: dockWindow.hoveredIndex >= 0
 
-        // Subtle architectural Ivory corner accents
         Repeater {
             model: [
                 { ax: 0, ay: 0, w: 7, h: 1 }, { ax: 0, ay: 0, w: 1, h: 7 },
@@ -84,7 +84,6 @@ PanelWindow {
 
                     readonly property bool isHovered: itemMouse.containsMouse
 
-                    // Active left-edge Ivory indicator tick
                     Rectangle {
                         anchors.left: parent.left
                         anchors.leftMargin: -5
@@ -110,12 +109,12 @@ PanelWindow {
                             SpringAnimation { spring: 6.0; damping: 0.32; epsilon: 0.005 }
                         }
 
-                        NoirText {
+                        NoirIcon {
                             anchors.centerIn: parent
-                            text: modelData.glyph
-                            variant: "mono"
-                            font.pixelSize: 15
-                            highlight: isHovered
+                            width: 18
+                            height: 18
+                            name: modelData.icon
+                            iconColor: isHovered ? Theme.pureWhite : Theme.ivory
                         }
                     }
 
@@ -136,7 +135,6 @@ PanelWindow {
         }
     }
 
-    // Crisp monochrome tooltip gliding out beside the hovered icon
     NoirSurface {
         id: tooltip
         visible: dockWindow.isVertical && opacity > 0.01
