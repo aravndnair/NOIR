@@ -1,0 +1,150 @@
+* {
+  font-family: "Noto Sans Mono", "Noto Sans", monospace;
+  border-radius: 0px;
+}
+
+QMainWindow, QWidget {
+  background-color: #080808;
+  color: #E8E8E5;
+}
+
+QToolBar {
+  background-color: #080808;
+  border: none;
+  border-bottom: 1px solid #343434;
+  spacing: 4px;
+  padding: 4px;
+}
+
+QToolButton, QPushButton {
+  background-color: transparent;
+  color: #E8E8E5;
+  border: 1px solid transparent;
+  border-radius: 0px;
+  padding: 4px 8px;
+}
+
+QToolButton:hover, QPushButton:hover {
+  background-color: #171717;
+  border: 1px solid #343434;
+  color: #FFFFFF;
+}
+
+QToolButton:pressed, QToolButton:checked, QPushButton:pressed {
+  background-color: #343434;
+  border: 1px solid #E8E8E5;
+  color: #FFFFFF;
+}
+
+QLineEdit, QComboBox {
+  background-color: #171717;
+  color: #E8E8E5;
+  border: 1px solid #343434;
+  border-radius: 0px;
+  padding: 4px 8px;
+  selection-background-color: #E8E8E5;
+  selection-color: #080808;
+}
+
+QLineEdit:focus, QComboBox:focus {
+  border: 1px solid #FFFFFF;
+}
+
+QMenu {
+  background-color: #080808;
+  color: #E8E8E5;
+  border: 1px solid #343434;
+  padding: 4px;
+}
+
+QMenu::item {
+  padding: 6px 24px 6px 12px;
+  border-radius: 0px;
+}
+
+QMenu::item:selected {
+  background-color: #242424;
+  color: #FFFFFF;
+}
+
+QMenu::separator {
+  height: 1px;
+  background: #343434;
+  margin: 4px 0px;
+}
+
+QTabBar::tab {
+  background-color: #080808;
+  color: #777777;
+  border: 1px solid #343434;
+  border-bottom: none;
+  border-radius: 0px;
+  padding: 6px 14px;
+  margin-right: 2px;
+}
+
+QTabBar::tab:selected {
+  background-color: #171717;
+  color: #FFFFFF;
+  border-top: 2px solid #FFFFFF;
+}
+
+QDockWidget::title {
+  background-color: #080808;
+  color: #777777;
+  padding: 6px 8px;
+  border-bottom: 1px solid #343434;
+}
+
+QSplitter::handle {
+  background-color: #343434;
+}
+
+QStatusBar {
+  background-color: #080808;
+  color: #777777;
+  border-top: 1px solid #343434;
+}
+
+QToolTip {
+  background-color: #171717;
+  color: #E8E8E5;
+  border: 1px solid #343434;
+  border-radius: 0px;
+  padding: 4px 8px;
+}
+
+/* Thin sharp NOIR scrollbars */
+QScrollBar:vertical {
+  background: #080808;
+  width: 6px;
+  margin: 0px;
+}
+QScrollBar::handle:vertical {
+  background: #343434;
+  min-height: 24px;
+  border-radius: 0px;
+}
+QScrollBar::handle:vertical:hover {
+  background: #E8E8E5;
+}
+QScrollBar:horizontal {
+  background: #080808;
+  height: 6px;
+  margin: 0px;
+}
+QScrollBar::handle:horizontal {
+  background: #343434;
+  min-width: 24px;
+  border-radius: 0px;
+}
+QScrollBar::handle:horizontal:hover {
+  background: #E8E8E5;
+}
+QScrollBar::add-line, QScrollBar::sub-line,
+QScrollBar::add-page, QScrollBar::sub-page {
+  background: none;
+  border: none;
+  width: 0px;
+  height: 0px;
+}

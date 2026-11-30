@@ -25,7 +25,7 @@ PanelWindow {
     exclusiveZone: 0
 
     implicitWidth: 320
-    implicitHeight: 340
+    implicitHeight: 400
     color: "transparent"
 
     mask: Region {
@@ -45,7 +45,7 @@ PanelWindow {
             : (qsWindow.open ? 304 : (qsHover.hovered ? 244 : 236))
         height: qsWindow.minimized
             ? 34
-            : (qsWindow.open ? 304 : 32)
+            : (qsWindow.open ? 364 : 32)
 
         Behavior on width {
             SpringAnimation { spring: 4.5; damping: 0.32; epsilon: 0.25 }
@@ -324,6 +324,65 @@ PanelWindow {
                         cursorShape: Qt.PointingHandCursor
                         onPressed: mouse => ControlService.setBrightness((mouse.x / width) * 100)
                         onPositionChanged: mouse => { if (pressed) ControlService.setBrightness((mouse.x / width) * 100); }
+                    }
+                }
+            }
+
+            // Power Mode selector: QUIET · BALANCED · PERF
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 5
+
+                NoirText {
+                    text: "POWER MODE"
+                    variant: "label"
+                    highlight: true
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Repeater {
+                        model: [
+                            { id: "power-saver", label: "QUIET" },
+                            { id: "balanced",    label: "BALANCED" },
+                            { id: "performance", label: "PERF" }
+                        ]
+
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool selected: ControlService.powerProfile === modelData.id
+
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 28
+                            radius: Theme.radiusSharp
+                            color: selected
+                                ? Theme.ivory
+                                : (modeMouse.containsMouse ? Theme.graphite : Theme.obsidian)
+                            border.width: 1
+                            border.color: selected
+                                ? Theme.pureWhite
+                                : (modeMouse.containsMouse ? Theme.ivory : Theme.charcoal)
+
+                            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+                            NoirText {
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                variant: "label"
+                                font.pixelSize: 9
+                                color: selected ? Theme.obsidian : (modeMouse.containsMouse ? Theme.pureWhite : Theme.ivory)
+                            }
+
+                            MouseArea {
+                                id: modeMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: ControlService.setPowerProfile(modelData.id)
+                            }
+                        }
                     }
                 }
             }

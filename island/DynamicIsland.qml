@@ -10,6 +10,7 @@ PanelWindow {
     id: islandWindow
 
     property bool expanded: false
+    property string activeTab: "media"
     readonly property bool hasMedia: MediaService.hasPlayer && MediaService.title.length > 0
     readonly property bool showOsd: OsdService.active && !expanded
     readonly property bool showNotif: NotificationService.popupVisible && !expanded && !showOsd
@@ -19,7 +20,7 @@ PanelWindow {
     exclusiveZone: 0
 
     implicitWidth: 440
-    implicitHeight: 190
+    implicitHeight: 340
     color: "transparent"
 
     mask: Region {
@@ -39,7 +40,11 @@ PanelWindow {
 
         active: islandHover.hovered || islandWindow.expanded || islandWindow.showOsd || islandWindow.showNotif
 
-        readonly property int compactWidth: islandWindow.hasMedia ? 320 : 220
+        readonly property int compactWidth: islandWindow.hasMedia ? 330 : 230
+        readonly property int alertsHeight: NotificationService.count > 0
+            ? Math.min(300, 94 + NotificationService.count * 58)
+            : 148
+        readonly property int mediaHeight: islandWindow.hasMedia ? 198 : 150
 
         width: islandWindow.expanded
             ? 400
@@ -48,7 +53,7 @@ PanelWindow {
                 : (islandWindow.showOsd ? 280 : (islandHover.hovered ? compactWidth + 16 : compactWidth)))
 
         height: islandWindow.expanded
-            ? (islandWindow.hasMedia ? 168 : 124)
+            ? (islandWindow.activeTab === "alerts" ? alertsHeight : mediaHeight)
             : (islandWindow.showNotif
                 ? 86
                 : (islandWindow.showOsd ? 36 : (islandHover.hovered ? 34 : 32)))
@@ -258,6 +263,23 @@ PanelWindow {
                     activeColor: Theme.pureWhite
                 }
 
+                // Compact unread alert badge
+                NoirSurface {
+                    visible: !islandWindow.expanded && NotificationService.count > 0
+                    elevated: true
+                    Layout.preferredHeight: 16
+                    Layout.preferredWidth: badgeTxt.implicitWidth + 8
+
+                    NoirText {
+                        id: badgeTxt
+                        anchors.centerIn: parent
+                        text: NotificationService.count.toString()
+                        variant: "mono"
+                        font.pixelSize: 10
+                        highlight: true
+                    }
+                }
+
                 NoirText {
                     text: Qt.formatDateTime(clock.date, "ddd dd MMM").toUpperCase()
                     variant: "label"
@@ -314,148 +336,349 @@ PanelWindow {
                 color: Theme.borderSubtle
             }
 
+            // Tab bar: MEDIA | ALERTS (N) ... CLEAR
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: Theme.spaceXs
-                spacing: Theme.spaceMd
-                visible: islandWindow.hasMedia
+                spacing: Theme.spaceXs
 
                 NoirSurface {
-                    Layout.preferredWidth: 56
-                    Layout.preferredHeight: 56
-                    elevated: true
-                    clip: true
-
-                    Image {
-                        id: artImage
-                        anchors.fill: parent
-                        anchors.margins: 1
-                        source: MediaService.artUrl
-                        fillMode: Image.PreserveAspectCrop
-                        visible: false
-                    }
-
-                    MultiEffect {
-                        anchors.fill: artImage
-                        source: artImage
-                        saturation: -1.0
-                        contrast: 0.15
-                        visible: artImage.status === Image.Ready
-                    }
+                    Layout.preferredHeight: 22
+                    Layout.preferredWidth: mediaTabTxt.implicitWidth + 16
+                    elevated: islandWindow.activeTab === "media" || mediaTabMouse.containsMouse
+                    active: islandWindow.activeTab === "media"
 
                     NoirText {
+                        id: mediaTabTxt
                         anchors.centerIn: parent
-                        text: "NOIR"
+                        text: "MEDIA"
                         variant: "label"
-                        visible: artImage.status !== Image.Ready
+                        highlight: islandWindow.activeTab === "media"
+                        muted: islandWindow.activeTab !== "media"
+                    }
+
+                    MouseArea {
+                        id: mediaTabMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: islandWindow.activeTab = "media"
                     }
                 }
 
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
+                NoirSurface {
+                    Layout.preferredHeight: 22
+                    Layout.preferredWidth: alertsTabTxt.implicitWidth + 16
+                    elevated: islandWindow.activeTab === "alerts" || alertsTabMouse.containsMouse
+                    active: islandWindow.activeTab === "alerts"
 
                     NoirText {
-                        text: MediaService.title
-                        variant: "body"
-                        highlight: true
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                    }
-
-                    NoirText {
-                        text: MediaService.artist
+                        id: alertsTabTxt
+                        anchors.centerIn: parent
+                        text: NotificationService.count > 0
+                            ? ("ALERTS (" + NotificationService.count + ")")
+                            : "ALERTS"
                         variant: "label"
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
+                        highlight: islandWindow.activeTab === "alerts"
+                        muted: islandWindow.activeTab !== "alerts"
                     }
-                }
 
-                RowLayout {
-                    spacing: Theme.spaceXs
-
-                    Repeater {
-                        model: [
-                            { glyph: "«", action: "prev" },
-                            { glyph: MediaService.isPlaying ? "❚❚" : "▶", action: "toggle" },
-                            { glyph: "»", action: "next" }
-                        ]
-
-                        NoirSurface {
-                            required property var modelData
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
-                            elevated: btnArea.containsMouse
-                            active: btnArea.containsMouse
-                            scale: btnArea.pressed ? 0.92 : 1.0
-
-                            Behavior on scale {
-                                SpringAnimation { spring: 7.0; damping: 0.35; epsilon: 0.005 }
-                            }
-
-                            NoirText {
-                                anchors.centerIn: parent
-                                text: modelData.glyph
-                                variant: "mono"
-                                highlight: btnArea.containsMouse
-                            }
-
-                            MouseArea {
-                                id: btnArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (modelData.action === "prev") MediaService.previous();
-                                    else if (modelData.action === "toggle") MediaService.toggle();
-                                    else if (modelData.action === "next") MediaService.next();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 28
-                Layout.topMargin: Theme.spaceXs
-                visible: islandWindow.hasMedia
-
-                AudioBars {
-                    anchors.centerIn: parent
-                    barCount: 16
-                    barWidth: 16
-                    barSpacing: 6
-                    maxHeight: 26
-                    activeColor: Theme.ivory
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                visible: !islandWindow.hasMedia
-
-                ColumnLayout {
-                    spacing: 2
-                    NoirText {
-                        text: "DYNAMIC ISLAND"
-                        variant: "label"
-                    }
-                    NoirText {
-                        text: "No active media playing"
-                        variant: "body"
-                        muted: true
+                    MouseArea {
+                        id: alertsTabMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: islandWindow.activeTab = "alerts"
                     }
                 }
 
                 Item { Layout.fillWidth: true }
 
-                NoirText {
-                    text: "IDLE"
-                    variant: "mono"
-                    muted: true
+                NoirSurface {
+                    visible: islandWindow.activeTab === "alerts" && NotificationService.count > 0
+                    Layout.preferredHeight: 22
+                    Layout.preferredWidth: clearTxt.implicitWidth + 14
+                    elevated: clearMouse.containsMouse
+                    active: clearMouse.containsMouse
+
+                    NoirText {
+                        id: clearTxt
+                        anchors.centerIn: parent
+                        text: "CLEAR"
+                        variant: "label"
+                        highlight: clearMouse.containsMouse
+                        muted: !clearMouse.containsMouse
+                    }
+
+                    MouseArea {
+                        id: clearMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: NotificationService.clearHistory()
+                    }
+                }
+            }
+
+            // MEDIA TAB
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: Theme.spaceSm
+                visible: islandWindow.activeTab === "media"
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.spaceXs
+                    spacing: Theme.spaceMd
+                    visible: islandWindow.hasMedia
+
+                    NoirSurface {
+                        Layout.preferredWidth: 56
+                        Layout.preferredHeight: 56
+                        elevated: true
+                        clip: true
+
+                        Image {
+                            id: artImage
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            source: MediaService.artUrl
+                            fillMode: Image.PreserveAspectCrop
+                            visible: false
+                        }
+
+                        MultiEffect {
+                            anchors.fill: artImage
+                            source: artImage
+                            saturation: -1.0
+                            contrast: 0.15
+                            visible: artImage.status === Image.Ready
+                        }
+
+                        NoirText {
+                            anchors.centerIn: parent
+                            text: "NOIR"
+                            variant: "label"
+                            visible: artImage.status !== Image.Ready
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        NoirText {
+                            text: MediaService.title
+                            variant: "body"
+                            highlight: true
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+
+                        NoirText {
+                            text: MediaService.artist
+                            variant: "label"
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    RowLayout {
+                        spacing: Theme.spaceXs
+
+                        Repeater {
+                            model: [
+                                { glyph: "«", action: "prev" },
+                                { glyph: MediaService.isPlaying ? "❚❚" : "▶", action: "toggle" },
+                                { glyph: "»", action: "next" }
+                            ]
+
+                            NoirSurface {
+                                required property var modelData
+                                Layout.preferredWidth: 30
+                                Layout.preferredHeight: 30
+                                elevated: btnArea.containsMouse
+                                active: btnArea.containsMouse
+                                scale: btnArea.pressed ? 0.92 : 1.0
+
+                                Behavior on scale {
+                                    SpringAnimation { spring: 7.0; damping: 0.35; epsilon: 0.005 }
+                                }
+
+                                NoirText {
+                                    anchors.centerIn: parent
+                                    text: modelData.glyph
+                                    variant: "mono"
+                                    highlight: btnArea.containsMouse
+                                }
+
+                                MouseArea {
+                                    id: btnArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (modelData.action === "prev") MediaService.previous();
+                                        else if (modelData.action === "toggle") MediaService.toggle();
+                                        else if (modelData.action === "next") MediaService.next();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 28
+                    Layout.topMargin: Theme.spaceXs
+                    visible: islandWindow.hasMedia
+
+                    AudioBars {
+                        anchors.centerIn: parent
+                        barCount: 16
+                        barWidth: 16
+                        barSpacing: 6
+                        maxHeight: 26
+                        activeColor: Theme.ivory
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: !islandWindow.hasMedia
+
+                    ColumnLayout {
+                        spacing: 2
+                        NoirText {
+                            text: "DYNAMIC ISLAND"
+                            variant: "label"
+                        }
+                        NoirText {
+                            text: "No active media playing"
+                            variant: "body"
+                            muted: true
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    NoirText {
+                        text: "IDLE"
+                        variant: "mono"
+                        muted: true
+                    }
+                }
+            }
+
+            // ALERTS TAB
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: islandWindow.activeTab === "alerts"
+
+                RowLayout {
+                    anchors.fill: parent
+                    visible: NotificationService.count === 0
+
+                    ColumnLayout {
+                        spacing: 2
+                        NoirText {
+                            text: "NOTIFICATIONS"
+                            variant: "label"
+                        }
+                        NoirText {
+                            text: "All caught up"
+                            variant: "body"
+                            muted: true
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    NoirText {
+                        text: "0"
+                        variant: "mono"
+                        muted: true
+                    }
+                }
+
+                ListView {
+                    anchors.fill: parent
+                    visible: NotificationService.count > 0
+                    clip: true
+                    spacing: Theme.spaceXs
+                    model: NotificationService.history
+
+                    delegate: NoirSurface {
+                        required property var modelData
+                        required property int index
+                        width: ListView.view.width
+                        height: 50
+                        elevated: true
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: Theme.spaceSm
+                            anchors.rightMargin: Theme.spaceSm
+                            anchors.topMargin: 5
+                            anchors.bottomMargin: 5
+                            spacing: 2
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spaceSm
+
+                                NoirText {
+                                    text: modelData.app
+                                    variant: "label"
+                                    highlight: true
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                NoirText {
+                                    text: modelData.time || ""
+                                    variant: "mono"
+                                    font.pixelSize: 10
+                                    muted: true
+                                }
+
+                                Item {
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+
+                                    NoirText {
+                                        anchors.centerIn: parent
+                                        text: "×"
+                                        variant: "mono"
+                                        highlight: rmMouse.containsMouse
+                                        muted: !rmMouse.containsMouse
+                                    }
+
+                                    MouseArea {
+                                        id: rmMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: NotificationService.removeHistoryItem(index)
+                                    }
+                                }
+                            }
+
+                            NoirText {
+                                text: modelData.body && modelData.body.length > 0
+                                    ? (modelData.summary + " — " + modelData.body)
+                                    : modelData.summary
+                                variant: "body"
+                                font.pixelSize: Theme.fontSizeSm
+                                muted: false
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                    }
                 }
             }
         }
