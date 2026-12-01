@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Quickshell
 import Quickshell.Services.Notifications
 
 QtObject {
@@ -34,6 +35,9 @@ QtObject {
                 root.activeNotif = entry;
                 root.popupVisible = true;
                 root.hideTimer.restart();
+                Quickshell.execDetached({
+                    command: ["pw-play", Quickshell.env("HOME") + "/NOIR/assets/sounds/notify.wav"]
+                });
             }
         }
     }

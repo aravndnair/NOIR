@@ -247,8 +247,19 @@ PanelWindow {
                             id: tileMouse
                             anchors.fill: parent
                             hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: {
+                            onClicked: mouse => {
+                                if (mouse.button === Qt.RightButton) {
+                                    if (modelData.id === "wifi") {
+                                        qsWindow.open = false;
+                                        Quickshell.execDetached({ command: ["kcmshell6", "kcm_networkmanagement"] });
+                                    } else if (modelData.id === "bt") {
+                                        qsWindow.open = false;
+                                        Quickshell.execDetached({ command: ["kcmshell6", "kcm_bluetooth"] });
+                                    }
+                                    return;
+                                }
                                 if (modelData.id === "wifi") ControlService.toggleWifi();
                                 else if (modelData.id === "bt") ControlService.toggleBluetooth();
                                 else if (modelData.id === "dnd") ControlService.toggleDnd();
