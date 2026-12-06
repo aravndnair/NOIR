@@ -34,7 +34,7 @@ PanelWindow {
         { label: "TERMINAL", icon: "terminal", cmd: ["kitty"] },
         { label: "BROWSER",  icon: "browser",  cmd: ["firefox"] },
         { label: "FILES",    icon: "files",    cmd: ["dolphin"] },
-        { label: "MUSIC",    icon: "music",    cmd: ["flatpak", "run", "com.spotify.Client"] },
+        { label: "MUSIC",    icon: "music",    cmd: ["flatpak", "run", "--env=XDG_SESSION_TYPE=wayland", "--env=XDG_SESSION_DESKTOP=Hyprland", "--env=XDG_BACKEND=wayland", "--env=GDK_BACKEND=wayland", "--command=bash", "com.spotify.Client", "-c", "source /app/bin/spotify; wait"] },
         { label: "APPS",     icon: "apps",     cmd: ["wofi", "--show", "drun"] }
     ]
 
