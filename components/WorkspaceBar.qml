@@ -21,6 +21,77 @@ PanelWindow {
     implicitHeight: 32
     color: "transparent"
 
+    readonly property var currentMonitor: wsWindow.screen
+        ? Hyprland.monitorFor(wsWindow.screen)
+        : null
+
+    readonly property string monitorName: currentMonitor
+        ? currentMonitor.name
+        : (wsWindow.screen ? wsWindow.screen.name : "")
+
+    readonly property int monitorActiveWsId: currentMonitor && currentMonitor.activeWorkspace
+        ? currentMonitor.activeWorkspace.id
+        : -1
+
+    readonly property bool isMonitorFocused: currentMonitor ? currentMonitor.focused : false
+
+    function isWorkspaceActiveElsewhere(wsId) {
+        const list = Hyprland.monitors.values;
+        let found = false;
+        for (let i = 0; i < list.length; i++) {
+            const m = list[i];
+            const activeWs = m.activeWorkspace;
+            if (m.name !== wsWindow.monitorName && activeWs && activeWs.id === wsId) {
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    function workspaceHasWindows(wsId) {
+        let found = false;
+        const wsList = Hyprland.workspaces.values;
+        for (let i = 0; i < wsList.length; i++) {
+            const ws = wsList[i];
+            if (ws.id === wsId) {
+                if (ws.toplevels && ws.toplevels.values.length > 0) found = true;
+                if (ws.lastIpcObject && ws.lastIpcObject.windows > 0) found = true;
+            }
+        }
+        const tlList = Hyprland.toplevels.values;
+        for (let j = 0; j < tlList.length; j++) {
+            const tl = tlList[j];
+            if (tl.workspace && tl.workspace.id === wsId) found = true;
+        }
+        return found;
+    }
+
+    function stateForWorkspace(wsId) {
+        if (monitorActiveWsId === wsId) return "active-here";
+        if (isWorkspaceActiveElsewhere(wsId)) return "active-elsewhere";
+        if (workspaceHasWindows(wsId)) return "occupied";
+        return "empty";
+    }
+
+    function triggerWorkspace(wsId) {
+        const safeMon = monitorName.replace(/["\\]/g, "");
+        if (safeMon.length > 0 && !isMonitorFocused) {
+            Quickshell.execDetached({
+                command: [
+                    "hyprctl", "--batch",
+                    "dispatch hl.dsp.focus({ monitor = \"" + safeMon + "\" }) ; dispatch hl.dsp.focus({ workspace = " + wsId + ", on_current_monitor = true })"
+                ]
+            });
+        } else {
+            Quickshell.execDetached({
+                command: [
+                    "hyprctl", "dispatch",
+                    "hl.dsp.focus({ workspace = " + wsId + ", on_current_monitor = true })"
+                ]
+            });
+        }
+    }
+
     NoirSurface {
         anchors.fill: parent
 
@@ -35,16 +106,9 @@ PanelWindow {
                 Item {
                     required property int index
                     readonly property int wsId: index + 1
-                    readonly property bool isActive: Hyprland.focusedWorkspace
-                        ? Hyprland.focusedWorkspace.id === wsId
-                        : (wsId === 1)
-                    readonly property bool hasWindows: {
-                        const list = Hyprland.workspaces.values;
-                        for (let i = 0; i < list.length; i++) {
-                            if (list[i].id === wsId) return true;
-                        }
-                        return false;
-                    }
+                    readonly property bool isActiveHere: wsWindow.monitorActiveWsId === wsId
+                    readonly property bool isActiveElsewhere: !isActiveHere && wsWindow.isWorkspaceActiveElsewhere(wsId)
+                    readonly property bool hasWindows: wsWindow.workspaceHasWindows(wsId)
 
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -52,10 +116,10 @@ PanelWindow {
                     Rectangle {
                         anchors.fill: parent
                         radius: Theme.radiusSharp
-                        color: isActive
+                        color: isActiveHere
                             ? Theme.ivory
                             : (wsMouse.containsMouse ? Theme.graphite : "transparent")
-                        border.width: (!isActive && wsMouse.containsMouse) ? 1 : 0
+                        border.width: (!isActiveHere && (isActiveElsewhere || wsMouse.containsMouse)) ? 1 : 0
                         border.color: Theme.charcoal
 
                         Behavior on color {
@@ -67,9 +131,9 @@ PanelWindow {
                             text: wsId
                             variant: "mono"
                             font.pixelSize: 11
-                            color: isActive
+                            color: isActiveHere
                                 ? Theme.obsidian
-                                : (hasWindows ? Theme.ivory : Theme.midGrey)
+                                : ((isActiveElsewhere || hasWindows) ? Theme.ivory : Theme.midGrey)
                         }
                     }
 
@@ -78,9 +142,7 @@ PanelWindow {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: Quickshell.execDetached({
-                            command: ["hyprctl", "dispatch", "hl.dsp.focus({ workspace = " + wsId + " })"]
-                        })
+                        onClicked: wsWindow.triggerWorkspace(wsId)
                     }
                 }
             }

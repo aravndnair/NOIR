@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+NOIR_PATH="${NOIR_PATH:-$HOME/NOIR}"
+LOCK_FILE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/noir-shell.lock"
+
+exec 9>"$LOCK_FILE"
+flock -n 9 || { echo "noir-shell-preflight: another lifecycle operation is in progress" >&2; exit 1; }
+
+# 1. Verify active Hyprland systemd target & session identity
+systemctl --user is-active --quiet hyprland-session.target || {
+    echo "noir-shell-preflight: hyprland-session.target is not active (refusing start)" >&2
+    exit 1
+}
+[ "${XDG_CURRENT_DESKTOP:-}" = "Hyprland" ] || {
+    echo "noir-shell-preflight: XDG_CURRENT_DESKTOP='${XDG_CURRENT_DESKTOP:-}' is not Hyprland" >&2
+    exit 1
+}
+[ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] || {
+    echo "noir-shell-preflight: invalid XDG_RUNTIME_DIR" >&2
+    exit 1
+}
+[ -n "${WAYLAND_DISPLAY:-}" ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || {
+    echo "noir-shell-preflight: live Wayland socket missing ($XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-})" >&2
+    exit 1
+}
+[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -S "$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock" ] || {
+    echo "noir-shell-preflight: live Hyprland IPC socket missing" >&2
+    exit 1
+}
+
+# 2. Verify live Hyprland instance matches HYPRLAND_INSTANCE_SIGNATURE (reject ambiguous/dead state)
+INST_JSON="$(hyprctl instances -j 2>/dev/null)" || {
+    echo "noir-shell-preflight: hyprctl instances -j failed" >&2
+    exit 1
+}
+printf '%s' "$INST_JSON" | jq -e 'type == "array"' >/dev/null || {
+    echo "noir-shell-preflight: unexpected hyprctl instances JSON schema" >&2
+    exit 1
+}
+MATCH_PID="$(printf '%s' "$INST_JSON" | jq -r --arg sig "$HYPRLAND_INSTANCE_SIGNATURE" '[.[] | select(.instance == $sig) | .pid] | if length == 1 then .[0] else "" end')"
+[ -n "$MATCH_PID" ] && kill -0 "$MATCH_PID" 2>/dev/null || {
+    echo "noir-shell-preflight: HYPRLAND_INSTANCE_SIGNATURE does not uniquely match a live Hyprland PID" >&2
+    exit 1
+}
+
+# 3. Verify no live Quickshell instance already owns NOIR (strict JSON schema check; never kill)
+set +e
+QS_OUT="$(quickshell list -j -p "$NOIR_PATH" --any-display 2>&1)"
+QS_RC=$?
+set -e
+
+if printf '%s' "$QS_OUT" | grep -q '^No running instances'; then
+    QS_OUT="[]"
+elif [ "$QS_RC" -ne 0 ]; then
+    echo "noir-shell-preflight: quickshell list failed (rc=$QS_RC): $QS_OUT" >&2
+    exit 1
+elif ! printf '%s' "$QS_OUT" | jq -e 'type == "array"' >/dev/null; then
+    echo "noir-shell-preflight: quickshell list returned non-array JSON: $QS_OUT" >&2
+    exit 1
+fi
+
+LIVE_PIDS=()
+while IFS= read -r p; do
+    [ -n "$p" ] && [ "$p" != "null" ] || continue
+    if kill -0 "$p" 2>/dev/null; then
+        LIVE_PIDS+=("$p")
+    fi
+done < <(printf '%s' "$QS_OUT" | jq -r '.[].pid')
+
+if [ "${#LIVE_PIDS[@]}" -gt 0 ]; then
+    echo "noir-shell-preflight: refusing start — live Quickshell PID(s) already running for $NOIR_PATH: ${LIVE_PIDS[*]}" >&2
+    exit 1
+fi
+
+exit 0

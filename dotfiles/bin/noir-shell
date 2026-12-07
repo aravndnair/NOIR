@@ -1,0 +1,410 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+NOIR_PATH="${NOIR_PATH:-$HOME/NOIR}"
+NOIR_SHELL_QML="$NOIR_PATH/shell.qml"
+SERVICE_NAME="noir-shell.service"
+
+die() {
+    printf 'noir-shell: ERROR: %s\n' "$*" >&2
+    exit 1
+}
+
+read_proc_env_var() {
+    local pid="$1"
+    local key="$2"
+    [ -r "/proc/$pid/environ" ] || return 1
+    tr '\0' '\n' < "/proc/$pid/environ" | awk -F= -v k="$key" '$1 == k { print substr($0, length(k) + 2); exit }'
+}
+
+resolve_session_env() {
+    local uid
+    uid="$(id -u)"
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+
+    local hypr_pid=""
+    local need_sig=0
+    if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || [ ! -S "$XDG_RUNTIME_DIR/hypr/${HYPRLAND_INSTANCE_SIGNATURE}/.socket.sock" ]; then
+        need_sig=1
+    fi
+
+    if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        local instances_json
+        instances_json="$(hyprctl instances -j 2>/dev/null || true)"
+        if printf '%s' "$instances_json" | jq -e 'type == "array" and length > 0' >/dev/null 2>&1; then
+            local inst pid wl time_val best_time=-1
+            while IFS=$'\t' read -r inst pid wl time_val; do
+                [ -n "$inst" ] || continue
+                [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
+                [ -S "$XDG_RUNTIME_DIR/hypr/$inst/.socket.sock" ] || continue
+                if [ "${time_val:-0}" -ge "$best_time" ]; then
+                    best_time="${time_val:-0}"
+                    hypr_pid="$pid"
+                    if [ "$need_sig" -eq 1 ]; then
+                        HYPRLAND_INSTANCE_SIGNATURE="$inst"
+                    fi
+                    if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -n "$wl" ] && [ "$wl" != "null" ]; then
+                        WAYLAND_DISPLAY="$wl"
+                    fi
+                fi
+            done < <(printf '%s' "$instances_json" | jq -r '.[] | [.instance, (.pid // ""), (.wl_socket // ""), (.time // 0)] | @tsv')
+        fi
+    fi
+
+    if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || [ ! -S "$XDG_RUNTIME_DIR/hypr/${HYPRLAND_INSTANCE_SIGNATURE}/.socket.sock" ]; then
+        local sock dir
+        for sock in "$XDG_RUNTIME_DIR"/hypr/*/.socket.sock; do
+            [ -S "$sock" ] || continue
+            dir="$(dirname "$sock")"
+            HYPRLAND_INSTANCE_SIGNATURE="$(basename "$dir")"
+        done
+    fi
+
+    if [ -z "$hypr_pid" ]; then
+        hypr_pid="$(pgrep -u "$uid" -x Hyprland 2>/dev/null | head -n 1 || true)"
+    fi
+
+    if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+        local w_sock
+        for w_sock in $(ls -1t "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null || true); do
+            [ -S "$w_sock" ] || continue
+            WAYLAND_DISPLAY="$(basename "$w_sock")"
+            break
+        done
+    fi
+
+    if [ -n "$hypr_pid" ] && [ -r "/proc/$hypr_pid/environ" ]; then
+        local v key
+        for key in DISPLAY XDG_DATA_DIRS LANG DBUS_SESSION_BUS_ADDRESS XDG_VTNR QT_QPA_PLATFORMTHEME; do
+            if [ -z "${!key:-}" ]; then
+                v="$(read_proc_env_var "$hypr_pid" "$key" || true)"
+                if [ -n "$v" ]; then
+                    export "$key=$v"
+                fi
+            fi
+        done
+    fi
+
+    export HYPRLAND_INSTANCE_SIGNATURE="${HYPRLAND_INSTANCE_SIGNATURE:-}"
+    export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}"
+    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+    export QT_QPA_PLATFORM=wayland
+    export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-kde}"
+    export XDG_CURRENT_DESKTOP=Hyprland
+    export LANG="${LANG:-en_US.UTF-8}"
+}
+
+qs_list_json() {
+    local out
+    out="$(quickshell list -j -p "$NOIR_PATH" --any-display 2>/dev/null || true)"
+    if printf '%s' "$out" | jq -e 'type == "array"' >/dev/null 2>&1; then
+        printf '%s\n' "$out"
+    else
+        printf '[]\n'
+    fi
+}
+
+qs_running_pids() {
+    local json pid
+    json="$(qs_list_json)"
+    while IFS= read -r pid; do
+        [ -n "$pid" ] && [ "$pid" != "null" ] || continue
+        if kill -0 "$pid" 2>/dev/null; then
+            printf '%s\n' "$pid"
+        fi
+    done < <(printf '%s' "$json" | jq -r '.[].pid')
+}
+
+layer_count_for_pid() {
+    local target_pid="$1"
+    hyprctl -j layers 2>/dev/null | jq -r --argjson p "$target_pid" '
+        [.. | objects | select(has("pid") and (.pid == $p))] | length
+    ' 2>/dev/null || printf '0\n'
+}
+
+service_unit_installed() {
+    [ "${NOIR_SHELL_STANDALONE:-0}" = "1" ] && return 1
+    [ -f "$HOME/.config/systemd/user/$SERVICE_NAME" ] || return 1
+    local load_state
+    load_state="$(systemctl --user show -p LoadState --value "$SERVICE_NAME" 2>/dev/null || true)"
+    [ "$load_state" = "loaded" ]
+}
+
+ownership_state() {
+    local pids=()
+    mapfile -t pids < <(qs_running_pids)
+
+    if ! service_unit_installed; then
+        printf 'standalone-fallback\n'
+        return 0
+    fi
+
+    local active_state main_pid
+    active_state="$(systemctl --user show -p ActiveState --value "$SERVICE_NAME" 2>/dev/null || printf 'unknown')"
+    main_pid="$(systemctl --user show -p MainPID --value "$SERVICE_NAME" 2>/dev/null || printf '0')"
+
+    if [ "$active_state" = "active" ] && [ "$main_pid" -gt 0 ] 2>/dev/null && kill -0 "$main_pid" 2>/dev/null; then
+        printf 'active-supervised\n'
+    elif [ "$active_state" = "failed" ]; then
+        printf 'failed-supervised\n'
+    elif [ "${#pids[@]}" -gt 0 ]; then
+        printf 'legacy-unmanaged\n'
+    else
+        printf 'prepared-inactive\n'
+    fi
+}
+
+wait_for_layers() {
+    local expected_pid="${1:-}"
+    local pid="" layers=0 i
+    local pids=()
+    for i in $(seq 1 40); do
+        mapfile -t pids < <(qs_running_pids)
+        if [ "${#pids[@]}" -eq 1 ]; then
+            pid="${pids[0]}"
+            if [ -z "$expected_pid" ] || [ "$pid" = "$expected_pid" ]; then
+                layers="$(layer_count_for_pid "$pid")"
+                if [ "$layers" -ge 1 ]; then
+                    printf '%s %s\n' "$pid" "$layers"
+                    return 0
+                fi
+            fi
+        fi
+        sleep 0.1
+    done
+    printf '%s %s\n' "${pid:-0}" "$layers"
+    return 1
+}
+
+cmd_env() {
+    resolve_session_env
+    local key
+    for key in XDG_RUNTIME_DIR HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME XDG_CURRENT_DESKTOP LANG DISPLAY; do
+        if [ -n "${!key:-}" ]; then
+            printf 'export %s=%q\n' "$key" "${!key}"
+        fi
+    done
+    printf '# Hyprland graphical VT: tty%s (switch to recovery TTY with Ctrl+Alt+F4, return with Ctrl+Alt+F%s)\n' "${XDG_VTNR:-2}" "${XDG_VTNR:-2}"
+}
+
+cmd_status() {
+    resolve_session_env
+    local mode json count
+    mode="$(ownership_state)"
+    json="$(qs_list_json)"
+    count="$(printf '%s' "$json" | jq 'length')"
+
+    printf 'NOIR path: %s\n' "$NOIR_PATH"
+    printf 'Ownership: %s' "$mode"
+    if service_unit_installed; then
+        printf ' (unit=%s active=%s main_pid=%s result=%s)\n' \
+            "$SERVICE_NAME" \
+            "$(systemctl --user show -p ActiveState --value "$SERVICE_NAME" 2>/dev/null || printf '?')" \
+            "$(systemctl --user show -p MainPID --value "$SERVICE_NAME" 2>/dev/null || printf '0')" \
+            "$(systemctl --user show -p Result --value "$SERVICE_NAME" 2>/dev/null || printf '?')"
+    else
+        printf '\n'
+    fi
+    printf 'Session:   WAYLAND_DISPLAY=%s HYPRLAND_INSTANCE_SIGNATURE=%s\n' \
+        "${WAYLAND_DISPLAY:-<unset>}" "${HYPRLAND_INSTANCE_SIGNATURE:-<unset>}"
+
+    if [ "$count" -eq 0 ]; then
+        printf 'Quickshell: NOT RUNNING\n'
+        return 1
+    fi
+
+    printf '%s' "$json" | jq -r '.[] | "Instance:  id=\(.id) pid=\(.pid) launched=\(.launch_time) config=\(.config_path)"'
+
+    local pids=()
+    mapfile -t pids < <(qs_running_pids)
+    if [ "${#pids[@]}" -ne 1 ]; then
+        printf 'Quickshell: UNEXPECTED LIVE PID COUNT (%d)\n' "${#pids[@]}" >&2
+        return 1
+    fi
+
+    local pid="${pids[0]}"
+    local layers_json=""
+    local total_layers=0
+    if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+        layers_json="$(hyprctl -j layers 2>/dev/null || true)"
+        if [ -n "$layers_json" ]; then
+            total_layers="$(printf '%s' "$layers_json" | jq -r --argjson p "$pid" '[.. | objects | select(has("pid") and (.pid == $p))] | length' 2>/dev/null || printf '0')"
+            printf 'Layers:    %s surface(s) mapped for pid %s:\n' "$total_layers" "$pid"
+            printf '%s' "$layers_json" | jq -r --argjson p "$pid" '
+                to_entries[] | .key as $mon |
+                (.value.levels // {}) | to_entries[] | .key as $lvl |
+                (.value // [])[] | select(.pid == $p) |
+                "           - \($mon) [level \($lvl)]: \(.namespace) (\(.w)x\(.h) @ \(.x),\(.y))"
+            ' 2>/dev/null || true
+        fi
+    fi
+
+    local cava_procs
+    cava_procs="$(pgrep -u "$(id -u)" -af "cava.*NOIR/config/cava\.conf" 2>/dev/null || true)"
+    if [ -n "$cava_procs" ]; then
+        printf 'Visualizer:\n%s\n' "$cava_procs" | sed 's/^/           /'
+    else
+        printf 'Visualizer: idle (no NOIR cava process)\n'
+    fi
+
+    if [ "$total_layers" -lt 1 ]; then
+        printf 'Quickshell: RUNNING WITHOUT MAPPED LAYERS\n' >&2
+        return 1
+    fi
+    return 0
+}
+
+stop_unmanaged() {
+    local pids=()
+    mapfile -t pids < <(qs_running_pids)
+    if [ "${#pids[@]}" -eq 0 ]; then
+        printf 'noir-shell: already stopped (%s)\n' "$NOIR_PATH"
+        return 0
+    fi
+    printf 'noir-shell: stopping unmanaged instance(s) for %s (pid(s): %s)\n' "$NOIR_PATH" "${pids[*]}"
+    quickshell kill -p "$NOIR_PATH" --any-display >/dev/null 2>&1 || true
+
+    local i pid alive
+    for i in $(seq 1 30); do
+        alive=0
+        for pid in "${pids[@]}"; do
+            kill -0 "$pid" 2>/dev/null && { alive=1; break; }
+        done
+        [ "$alive" -eq 0 ] && break
+        sleep 0.1
+    done
+
+    for pid in "${pids[@]}"; do
+        kill -0 "$pid" 2>/dev/null && kill -TERM "$pid" 2>/dev/null || true
+    done
+    sleep 0.5
+    for pid in "${pids[@]}"; do
+        kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+    done
+    printf 'noir-shell: stopped\n'
+}
+
+cmd_stop() {
+    resolve_session_env
+    local mode
+    mode="$(ownership_state)"
+    if [ "$mode" = "active-supervised" ]; then
+        printf 'noir-shell: stopping supervised %s\n' "$SERVICE_NAME"
+        systemctl --user stop "$SERVICE_NAME"
+        printf 'noir-shell: stopped\n'
+        return 0
+    fi
+    stop_unmanaged
+}
+
+cmd_start() {
+    resolve_session_env
+    [ -f "$NOIR_SHELL_QML" ] || die "Missing shell entrypoint: $NOIR_SHELL_QML"
+    [ -n "${WAYLAND_DISPLAY:-}" ] || die "WAYLAND_DISPLAY could not be resolved"
+    [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || die "Wayland socket missing: $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+
+    local mode
+    mode="$(ownership_state)"
+    case "$mode" in
+        active-supervised)
+            printf 'noir-shell: already running under %s\n' "$SERVICE_NAME"
+            cmd_status
+            return 0
+            ;;
+        failed-supervised)
+            die "$SERVICE_NAME is in failed state (preserving restart limit). Inspect 'journalctl --user -u $SERVICE_NAME' and run 'noir-shell reset-failed' explicitly to recover."
+            ;;
+        legacy-unmanaged)
+            die "An unmanaged Quickshell instance is already running for $NOIR_PATH. Run 'noir-shell stop' before starting $SERVICE_NAME."
+            ;;
+        prepared-inactive)
+            systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME DISPLAY LANG
+            systemctl --user start "$SERVICE_NAME"
+            local mpid result pid layers
+            mpid="$(systemctl --user show -p MainPID --value "$SERVICE_NAME" 2>/dev/null || printf '0')"
+            result="$(wait_for_layers "$mpid" || true)"
+            read -r pid layers <<< "$result"
+            [ "$mpid" -gt 0 ] 2>/dev/null && [ "$layers" -ge 1 ] || die "$SERVICE_NAME started (MainPID=$mpid) but mapped $layers layer surface(s)"
+            printf 'noir-shell: started cleanly under %s (MainPID %s, %s layer surface(s))\n' "$SERVICE_NAME" "$mpid" "$layers"
+            return 0
+            ;;
+        standalone-fallback)
+            local existing=()
+            mapfile -t existing < <(qs_running_pids)
+            if [ "${#existing[@]}" -gt 0 ]; then
+                printf 'noir-shell: already running (pid(s): %s)\n' "${existing[*]}"
+                cmd_status
+                return 0
+            fi
+            printf 'noir-shell: starting standalone quickshell -d -n -p %s\n' "$NOIR_PATH"
+            quickshell -d -n -p "$NOIR_PATH" >/dev/null 2>&1 </dev/null
+            local result pid layers
+            result="$(wait_for_layers "" || true)"
+            read -r pid layers <<< "$result"
+            [ "$layers" -ge 1 ] || die "Quickshell (pid $pid) mapped 0 Wayland layer surfaces"
+            printf 'noir-shell: started cleanly in standalone mode (pid %s, %s layer surface(s))\n' "$pid" "$layers"
+            ;;
+    esac
+}
+
+cmd_restart() {
+    resolve_session_env
+    local mode
+    mode="$(ownership_state)"
+    case "$mode" in
+        failed-supervised)
+            die "$SERVICE_NAME is in failed state (preserving restart limit). Run 'noir-shell reset-failed' explicitly before restarting."
+            ;;
+        active-supervised)
+            systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME DISPLAY LANG
+            systemctl --user restart "$SERVICE_NAME"
+            local mpid result pid layers
+            mpid="$(systemctl --user show -p MainPID --value "$SERVICE_NAME" 2>/dev/null || printf '0')"
+            result="$(wait_for_layers "$mpid" || true)"
+            read -r pid layers <<< "$result"
+            [ "$mpid" -gt 0 ] 2>/dev/null && [ "$layers" -ge 1 ] || die "$SERVICE_NAME restarted (MainPID=$mpid) but mapped $layers layer surface(s)"
+            cmd_status
+            ;;
+        legacy-unmanaged)
+            stop_unmanaged
+            cmd_start
+            cmd_status
+            ;;
+        prepared-inactive|standalone-fallback)
+            cmd_stop
+            cmd_start
+            cmd_status
+            ;;
+    esac
+}
+
+cmd_reset_failed() {
+    service_unit_installed || die "$SERVICE_NAME is not installed"
+    systemctl --user reset-failed "$SERVICE_NAME"
+    printf 'noir-shell: manually cleared failed state for %s\n' "$SERVICE_NAME"
+}
+
+cmd_logs() {
+    resolve_session_env
+    if service_unit_installed; then
+        exec journalctl --user -u "$SERVICE_NAME" -n 80 --no-pager "$@"
+    fi
+    exec quickshell log -p "$NOIR_PATH" --any-display --no-color "$@"
+}
+
+usage() {
+    printf 'Usage: noir-shell <env|status|start|stop|restart|reset-failed|logs [args...]>\n'
+    printf 'Set NOIR_SHELL_STANDALONE=1 for explicit standalone recovery mode.\n'
+}
+
+case "${1:-}" in
+    env)          cmd_env ;;
+    status)       cmd_status ;;
+    start)        cmd_start ;;
+    stop)         cmd_stop ;;
+    restart)      cmd_restart ;;
+    reset-failed) cmd_reset_failed ;;
+    logs)         shift; cmd_logs "$@" ;;
+    -h|--help|"") usage; [ -n "${1:-}" ] ;;
+    *)            usage >&2; exit 2 ;;
+esac

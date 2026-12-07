@@ -1,0 +1,356 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BACKUP_ROOT="${NOIR_BACKUP_ROOT:-$HOME/NOIR-backups}"
+LATEST_BACKUP="$BACKUP_ROOT/latest"
+RECOVERY_LOG="$BACKUP_ROOT/recovery.log"
+NOIR_PATH="${NOIR_PATH:-$HOME/NOIR}"
+SELF_PATH="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+
+if [ -x "$HOME/.local/bin/noir-shell" ]; then
+    NOIR_SHELL="$HOME/.local/bin/noir-shell"
+elif [ -x "$BACKUP_ROOT/bin/noir-shell" ]; then
+    NOIR_SHELL="$BACKUP_ROOT/bin/noir-shell"
+else
+    NOIR_SHELL="noir-shell"
+fi
+
+log_action() {
+    mkdir -p "$BACKUP_ROOT"
+    printf '[%s] %s\n' "$(date --iso-8601=seconds)" "$*" >> "$RECOVERY_LOG"
+}
+
+die() {
+    printf 'noir-recover: ERROR: %s\n' "$*" >&2
+    exit 1
+}
+
+read_proc_env_var() {
+    local pid="$1"
+    local key="$2"
+    [ -r "/proc/$pid/environ" ] || return 1
+    tr '\0' '\n' < "/proc/$pid/environ" | awk -F= -v k="$key" '$1 == k { print substr($0, length(k) + 2); exit }'
+}
+
+resolve_session_env() {
+    local uid
+    uid="$(id -u)"
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+
+    local hypr_pid=""
+    local need_sig=0
+    if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || [ ! -S "$XDG_RUNTIME_DIR/hypr/${HYPRLAND_INSTANCE_SIGNATURE}/.socket.sock" ]; then
+        need_sig=1
+    fi
+
+    if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        local instances_json
+        instances_json="$(hyprctl instances -j 2>/dev/null || true)"
+        if printf '%s' "$instances_json" | jq -e 'type == "array" and length > 0' >/dev/null 2>&1; then
+            local inst pid wl time_val best_time=-1
+            while IFS=$'\t' read -r inst pid wl time_val; do
+                [ -n "$inst" ] || continue
+                [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
+                [ -S "$XDG_RUNTIME_DIR/hypr/$inst/.socket.sock" ] || continue
+                if [ "${time_val:-0}" -ge "$best_time" ]; then
+                    best_time="${time_val:-0}"
+                    hypr_pid="$pid"
+                    if [ "$need_sig" -eq 1 ]; then
+                        HYPRLAND_INSTANCE_SIGNATURE="$inst"
+                    fi
+                    if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -n "$wl" ] && [ "$wl" != "null" ]; then
+                        WAYLAND_DISPLAY="$wl"
+                    fi
+                fi
+            done < <(printf '%s' "$instances_json" | jq -r '.[] | [.instance, (.pid // ""), (.wl_socket // ""), (.time // 0)] | @tsv')
+        fi
+    fi
+
+    if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || [ ! -S "$XDG_RUNTIME_DIR/hypr/${HYPRLAND_INSTANCE_SIGNATURE}/.socket.sock" ]; then
+        local sock dir
+        for sock in "$XDG_RUNTIME_DIR"/hypr/*/.socket.sock; do
+            [ -S "$sock" ] || continue
+            dir="$(dirname "$sock")"
+            HYPRLAND_INSTANCE_SIGNATURE="$(basename "$dir")"
+        done
+    fi
+
+    if [ -z "$hypr_pid" ]; then
+        hypr_pid="$(pgrep -u "$uid" -x Hyprland 2>/dev/null | head -n 1 || true)"
+    fi
+
+    if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+        local w_sock
+        for w_sock in $(ls -1t "$XDG_RUNTIME_DIR"/wayland-* 2>/dev/null || true); do
+            [ -S "$w_sock" ] || continue
+            WAYLAND_DISPLAY="$(basename "$w_sock")"
+            break
+        done
+    fi
+
+    if [ -n "$hypr_pid" ] && [ -r "/proc/$hypr_pid/environ" ]; then
+        local v key
+        for key in DISPLAY XDG_DATA_DIRS LANG DBUS_SESSION_BUS_ADDRESS XDG_VTNR QT_QPA_PLATFORMTHEME; do
+            if [ -z "${!key:-}" ]; then
+                v="$(read_proc_env_var "$hypr_pid" "$key" || true)"
+                if [ -n "$v" ]; then
+                    export "$key=$v"
+                fi
+            fi
+        done
+    fi
+
+    export HYPRLAND_INSTANCE_SIGNATURE="${HYPRLAND_INSTANCE_SIGNATURE:-}"
+    export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}"
+    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+    export QT_QPA_PLATFORM=wayland
+    export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-kde}"
+    export XDG_CURRENT_DESKTOP=Hyprland
+    export LANG="${LANG:-en_US.UTF-8}"
+}
+
+guard_pid_file() {
+    printf '%s/noir-display-guard.pid\n' "$XDG_RUNTIME_DIR"
+}
+
+cmd_env() {
+    resolve_session_env
+    local key
+    for key in XDG_RUNTIME_DIR HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME XDG_CURRENT_DESKTOP LANG DISPLAY; do
+        if [ -n "${!key:-}" ]; then
+            printf 'export %s=%q\n' "$key" "${!key}"
+        fi
+    done
+    printf '# Hyprland graphical VT: tty%s (switch to recovery TTY with Ctrl+Alt+F4, return with Ctrl+Alt+F3)\n' "${XDG_VTNR:-3}"
+}
+
+cmd_check() {
+    resolve_session_env
+    printf '=== Session Environment ===\n'
+    printf 'XDG_RUNTIME_DIR=%s\n' "${XDG_RUNTIME_DIR:-<unset>}"
+    printf 'HYPRLAND_INSTANCE_SIGNATURE=%s\n' "${HYPRLAND_INSTANCE_SIGNATURE:-<unset>}"
+    printf 'WAYLAND_DISPLAY=%s\n' "${WAYLAND_DISPLAY:-<unset>}"
+    printf 'XDG_VTNR=%s\n' "${XDG_VTNR:-<unset>}"
+
+    [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || die "Could not resolve HYPRLAND_INSTANCE_SIGNATURE"
+
+    printf '\n=== Hyprland IPC ===\n'
+    local submap cfg_err mon_json
+    submap="$(hyprctl submap 2>&1 || true)"
+    cfg_err="$(hyprctl configerrors 2>&1 || true)"
+    mon_json="$(hyprctl -j monitors all 2>/dev/null || true)"
+    printf 'Submap: %s\n' "${submap:-<unknown>}"
+    if [ -n "$cfg_err" ]; then
+        printf 'Config errors:\n%s\n' "$cfg_err"
+    else
+        printf 'Config errors: none\n'
+    fi
+    if printf '%s' "$mon_json" | jq -e 'type == "array"' >/dev/null 2>&1; then
+        printf '%s' "$mon_json" | jq -r '.[] | "Monitor \(.name): \(.width)x\(.height)@\(.refreshRate)Hz at \(.x)x\(.y) disabled=\(.disabled) dpms=\(.dpmsStatus) focused=\(.focused) ws=\(.activeWorkspace.name)"'
+    else
+        die "hyprctl -j monitors all failed"
+    fi
+
+    printf '\n=== Backup Snapshot ===\n'
+    if [ -d "$LATEST_BACKUP" ] && [ -f "$LATEST_BACKUP/SHA256SUMS" ]; then
+        printf 'Latest backup: %s\n' "$(readlink -f "$LATEST_BACKUP")"
+        local sha_out
+        if sha_out="$(sha256sum -c "$LATEST_BACKUP/SHA256SUMS" 2>&1)"; then
+            printf 'Baseline checksums: ALL MATCH (%d files)\n' "$(wc -l < "$LATEST_BACKUP/SHA256SUMS")"
+        else
+            printf 'Baseline checksums (files differing from Phase A baseline):\n'
+            printf '%s\n' "$sha_out" | grep -v ': OK$' || true
+        fi
+    else
+        printf 'Backup snapshot missing at %s\n' "$LATEST_BACKUP" >&2
+        return 1
+    fi
+
+    printf '\n=== Quickshell Status ===\n'
+    "$NOIR_SHELL" status
+}
+
+cmd_display() {
+    resolve_session_env
+    [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || die "HYPRLAND_INSTANCE_SIGNATURE not found"
+    log_action "display: waking DPMS and restoring eDP-1 (1920x1080@144 at 0x0, scale 1)"
+
+    hyprctl eval 'hl.dispatch(hl.dsp.dpms("on"))' >/dev/null
+    hyprctl eval 'hl.monitor({ output = "eDP-1", mode = "1920x1080@144", position = "0x0", scale = 1, disabled = false })' >/dev/null
+    hyprctl eval 'hl.dispatch(hl.dsp.focus({ monitor = "eDP-1" }))' >/dev/null
+
+    local mon_json edp_disabled edp_dpms
+    mon_json="$(hyprctl -j monitors all 2>/dev/null || true)"
+    edp_disabled="$(printf '%s' "$mon_json" | jq -r '.[] | select(.name == "eDP-1") | .disabled')"
+    edp_dpms="$(printf '%s' "$mon_json" | jq -r '.[] | select(.name == "eDP-1") | .dpmsStatus')"
+
+    if [ "$edp_disabled" != "false" ] || [ "$edp_dpms" != "true" ]; then
+        log_action "display: FAILED verification (disabled=$edp_disabled dpmsStatus=$edp_dpms)"
+        die "eDP-1 failed verification after recovery (disabled=$edp_disabled dpmsStatus=$edp_dpms)"
+    fi
+
+    log_action "display: verified eDP-1 enabled (disabled=false dpmsStatus=true)"
+    printf 'noir-recover: eDP-1 restored and verified (1920x1080@144, disabled=false, dpmsStatus=true)\n'
+}
+
+backup_before_overwrite() {
+    local pre_dir="$1"
+    local src="$2"
+    local rel="$3"
+    [ -e "$src" ] || return 0
+    mkdir -p "$pre_dir/$(dirname "$rel")"
+    cp -a "$src" "$pre_dir/$rel"
+}
+
+restore_tree_from_backup() {
+    local src_root="$1"
+    local dst_root="$2"
+    local pre_dir="$3"
+    local rel_prefix="$4"
+    local src_file rel dst_file
+    while IFS= read -r -d '' src_file; do
+        rel="${src_file#$src_root/}"
+        dst_file="$dst_root/$rel"
+        if [ ! -e "$dst_file" ] || ! cmp -s "$src_file" "$dst_file"; then
+            backup_before_overwrite "$pre_dir" "$dst_file" "$rel_prefix/$rel"
+            mkdir -p "$(dirname "$dst_file")"
+            cp -a "$src_file" "$dst_file"
+            printf 'noir-recover: restored %s\n' "$dst_file"
+        fi
+    done < <(find "$src_root" -type f -print0)
+}
+
+cmd_files() {
+    [ -d "$LATEST_BACKUP/NOIR" ] || die "Baseline backup missing at $LATEST_BACKUP/NOIR"
+    local pre_dir="$BACKUP_ROOT/pre-recover-$(date +%Y%m%d-%H%M%S)"
+    log_action "files: restoring baseline production files from $(readlink -f "$LATEST_BACKUP") (pre-recover dir: $pre_dir)"
+
+    local rel_dir
+    if [ -f "$LATEST_BACKUP/NOIR/shell.qml" ]; then
+        if [ ! -e "$NOIR_PATH/shell.qml" ] || ! cmp -s "$LATEST_BACKUP/NOIR/shell.qml" "$NOIR_PATH/shell.qml"; then
+            backup_before_overwrite "$pre_dir" "$NOIR_PATH/shell.qml" "NOIR/shell.qml"
+            cp -a "$LATEST_BACKUP/NOIR/shell.qml" "$NOIR_PATH/shell.qml"
+            printf 'noir-recover: restored %s/shell.qml\n' "$NOIR_PATH"
+        fi
+    fi
+
+    for rel_dir in components island dock dashboard services config; do
+        if [ -d "$LATEST_BACKUP/NOIR/$rel_dir" ]; then
+            restore_tree_from_backup "$LATEST_BACKUP/NOIR/$rel_dir" "$NOIR_PATH/$rel_dir" "$pre_dir" "NOIR/$rel_dir"
+        fi
+    done
+
+    if [ -f "$LATEST_BACKUP/dotconfig-hypr/hyprland.lua" ]; then
+        local dst_hypr="$HOME/.config/hypr/hyprland.lua"
+        if [ ! -e "$dst_hypr" ] || ! cmp -s "$LATEST_BACKUP/dotconfig-hypr/hyprland.lua" "$dst_hypr"; then
+            backup_before_overwrite "$pre_dir" "$dst_hypr" "dotconfig-hypr/hyprland.lua"
+            mkdir -p "$HOME/.config/hypr"
+            cp -a "$LATEST_BACKUP/dotconfig-hypr/hyprland.lua" "$dst_hypr"
+            printf 'noir-recover: restored %s\n' "$dst_hypr"
+        fi
+    fi
+
+    log_action "files: baseline restore complete"
+    printf 'noir-recover: files verified against baseline\n'
+}
+
+cmd_shell() {
+    resolve_session_env
+    log_action "shell: restarting NOIR Quickshell"
+    if [ -f "$NOIR_PATH/shell.qml" ] && ! grep -q 'Variants' "$NOIR_PATH/shell.qml" 2>/dev/null; then
+        if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+            hyprctl eval 'hl.dispatch(hl.dsp.focus({ monitor = "eDP-1" }))' >/dev/null 2>&1 || true
+        fi
+    fi
+    "$NOIR_SHELL" restart
+    log_action "shell: restart complete"
+}
+
+cmd_arm() {
+    local seconds="${1:-}"
+    if ! printf '%s' "$seconds" | grep -Eq '^[1-9][0-9]*$'; then
+        die "Usage: noir-recover arm <positive-seconds>"
+    fi
+    resolve_session_env
+    cmd_disarm >/dev/null 2>&1 || true
+
+    local pid_file
+    pid_file="$(guard_pid_file)"
+    mkdir -p "$BACKUP_ROOT"
+    log_action "arm: starting ${seconds}s timed display rollback guard"
+
+    nohup sh -c '
+        sleep "$1"
+        rm -f "$2"
+        "$3" display >> "$5" 2>&1 || true
+        "$4" restart >> "$5" 2>&1 || true
+    ' _ "$seconds" "$pid_file" "$SELF_PATH" "$NOIR_SHELL" "$RECOVERY_LOG" >/dev/null 2>&1 </dev/null &
+    local guard_pid=$!
+    printf '%s\n' "$guard_pid" > "$pid_file"
+    printf 'noir-recover: armed %ss display guard (pid %s)\n' "$seconds" "$guard_pid"
+}
+
+cmd_disarm() {
+    resolve_session_env
+    local pid_file
+    pid_file="$(guard_pid_file)"
+    if [ ! -f "$pid_file" ]; then
+        printf 'noir-recover: no active display guard\n'
+        return 0
+    fi
+
+    local guard_pid
+    guard_pid="$(cat "$pid_file" 2>/dev/null || true)"
+    rm -f "$pid_file"
+
+    if [ -n "$guard_pid" ] && kill -0 "$guard_pid" 2>/dev/null; then
+        local child_pids=()
+        mapfile -t child_pids < <(pgrep -P "$guard_pid" 2>/dev/null || true)
+        kill -TERM "$guard_pid" 2>/dev/null || true
+        local cpid
+        for cpid in "${child_pids[@]}"; do
+            kill -TERM "$cpid" 2>/dev/null || true
+        done
+        log_action "disarm: cancelled guard pid $guard_pid"
+        printf 'noir-recover: disarmed display guard (pid %s)\n' "$guard_pid"
+    else
+        printf 'noir-recover: cleared stale guard pid file\n'
+    fi
+}
+
+cmd_full() {
+    resolve_session_env
+    log_action "full: starting full emergency recovery"
+    cmd_disarm || true
+    cmd_files
+    if command -v Hyprland >/dev/null 2>&1; then
+        Hyprland --verify-config >/dev/null
+        if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+            hyprctl reload >/dev/null
+        fi
+    fi
+    cmd_display
+    cmd_shell
+    cmd_check
+    log_action "full: full emergency recovery completed"
+}
+
+usage() {
+    cat <<'EOF'
+Usage: noir-recover [env|check|display|files|shell|full|arm <seconds>|disarm]
+Running with no arguments executes 'full'.
+EOF
+}
+
+case "${1:-full}" in
+    env)     cmd_env ;;
+    check)   cmd_check ;;
+    display) cmd_display ;;
+    files)   cmd_files ;;
+    shell)   cmd_shell ;;
+    full)    cmd_full ;;
+    arm)     shift; cmd_arm "${1:-}" ;;
+    disarm)  cmd_disarm ;;
+    -h|--help) usage ;;
+    *)       usage >&2; exit 2 ;;
+esac

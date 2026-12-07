@@ -1,0 +1,19 @@
+[Unit]
+Description=NOIR Quickshell Desktop Shell
+PartOf=hyprland-session.target
+After=hyprland-session.target
+ConditionEnvironment=XDG_CURRENT_DESKTOP=Hyprland
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=QT_QPA_PLATFORM=wayland
+ExecStartPre=%h/.local/bin/noir-shell-preflight
+ExecStart=/usr/bin/quickshell -n -p %h/NOIR --no-color
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=hyprland-session.target

@@ -6,10 +6,10 @@ echo "==> Installing NOIR from $NOIR_DIR"
 sudo dnf copr enable -y ashbuk/Hyprland-Fedora || true
 sudo dnf install -y \
   hyprland xdg-desktop-portal-hyprland hyprlock hypridle \
-  quickshell cava kitty wofi fastfetch btop htop \
+  quickshell cava kitty wofi fastfetch btop htop jq \
   grim slurp wl-clipboard brightnessctl playerctl pavucontrol
 
-mkdir -p ~/.config/{hypr,kitty,wofi,fastfetch,btop/themes,gtk-3.0,gtk-4.0} \
+mkdir -p ~/.config/{hypr,kitty,wofi,fastfetch,btop/themes,gtk-3.0,gtk-4.0,systemd/user} \
          ~/.local/share/color-schemes ~/.local/bin
 
 cp -f "$NOIR_DIR/dotfiles/hypr/hyprland.lua" ~/.config/hypr/hyprland.lua
@@ -24,7 +24,9 @@ cp -f "$NOIR_DIR/dotfiles/color-schemes/NOIR.colors" ~/.local/share/color-scheme
 cp -f "$NOIR_DIR/dotfiles/gtk-3.0/gtk.css" ~/.config/gtk-3.0/gtk.css
 cp -f "$NOIR_DIR/dotfiles/gtk-4.0/gtk.css" ~/.config/gtk-4.0/gtk.css
 cp -f "$NOIR_DIR/dotfiles/bin/"* ~/.local/bin/
-chmod +x ~/.local/bin/noir-fetch ~/.local/bin/noir-block-clock
+chmod +x ~/.local/bin/noir-fetch ~/.local/bin/noir-block-clock ~/.local/bin/noir-shell ~/.local/bin/noir-shell-preflight ~/.local/bin/noir-recover
+cp -f "$NOIR_DIR/dotfiles/systemd/user/noir-shell.service" ~/.config/systemd/user/noir-shell.service
+systemctl --user daemon-reload 2>/dev/null || true
 
 FF_PROF=$(ls -d ~/.config/mozilla/firefox/*.default-release ~/.mozilla/firefox/*.default-release 2>/dev/null | head -n 1 || true)
 if [ -n "$FF_PROF" ] && [ -d "$NOIR_DIR/dotfiles/firefox" ]; then
