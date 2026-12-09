@@ -27,9 +27,13 @@ PanelWindow {
     // 1. Background layer: B&W matte + grain wallpaper
     Image {
         anchors.fill: parent
-        source: Qt.resolvedUrl("../assets/wallpapers/wallpaper_bg.png")
+        source: Qt.resolvedUrl("../assets/wallpapers/resized-Code_Generated_Image.jpg")
         fillMode: Image.PreserveAspectCrop
+        horizontalAlignment: Image.AlignHCenter
+        verticalAlignment: Image.AlignVCenter
+        asynchronous: false
         smooth: true
+        mipmap: true
     }
 
     // 2. Middle layer: Zemon-style block clock (always visible, matte Ivory)
@@ -77,11 +81,15 @@ PanelWindow {
         renderType: Text.NativeRendering
     }
 
-    // 3. Foreground layer: Your sculpture cutout cleanly on top
+    // 3. Foreground layer: Sculpture cutout registered identically over background
     Image {
         anchors.fill: parent
-        source: Qt.resolvedUrl("../assets/wallpapers/wallpaper_fgmain.png")
+        source: Qt.resolvedUrl("../assets/wallpapers/resized-Code_Generated_Image_fg.png")
         fillMode: Image.PreserveAspectCrop
+        horizontalAlignment: Image.AlignHCenter
+        verticalAlignment: Image.AlignVCenter
+        asynchronous: false
         smooth: true
+        mipmap: true
     }
 }
