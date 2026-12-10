@@ -7,6 +7,14 @@ hl.monitor({
     scale    = 1,
 })
 
+-- AOC Q27G4 external display (2560x1440 @ 144 Hz, extended right of eDP-1)
+hl.monitor({
+    output   = "desc:AOC Q27G4 1O0R8HA004290",
+    mode     = "2560x1440@144",
+    position = "1920x0",
+    scale    = 1,
+})
+
 -- Fallback rule for any other display
 hl.monitor({
     output   = "",
