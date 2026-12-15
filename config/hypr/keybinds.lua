@@ -15,6 +15,82 @@ hl.bind(mainMod .. " + J",      hl.dsp.layout("togglesplit"))
 -- Lock screen
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
 
+-- Emergency display recovery (restore laptop panel and reload safe monitor rules)
+hl.bind(mainMod .. " + SHIFT + F8", function()
+    local f = io.open((os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/noir-emergency-f8.last", "w")
+    if f then
+        f:write(os.date("%Y-%m-%dT%H:%M:%S") .. "\n")
+        f:close()
+    end
+
+    -- Shift any active external monitors out of [0, 1920) before re-enabling eDP-1 at 0x0
+    local mons = hl.get_monitors()
+    local externals = {}
+    local needsShift = false
+    for _, m in ipairs(mons) do
+        local name = m.name or ""
+        if name ~= "" and name ~= "eDP-1" and name ~= "FALLBACK" and not string.match(name, "^HEADLESS%-") and m.enabled then
+            if (m.x or 0) < 1920 then
+                needsShift = true
+            end
+            table.insert(externals, m)
+        end
+    end
+
+    if needsShift then
+        table.sort(externals, function(a, b)
+            local ax, bx = a.x or 0, b.x or 0
+            if ax == bx then return (a.name or "") < (b.name or "") end
+            return ax < bx
+        end)
+        local cursorX = 1920
+        local planned = {}
+        for _, m in ipairs(externals) do
+            local scale = (m.scale and m.scale > 0) and m.scale or 1
+            local lw = math.ceil((m.width or 1920) / scale)
+            local hz = m.refresh_rate or 0
+            local modeStr
+            if (m.width or 0) > 0 and (m.height or 0) > 0 then
+                if hz <= 0 then
+                    modeStr = string.format("%dx%d", m.width, m.height)
+                elseif math.abs(hz - math.floor(hz + 0.5)) < 0.05 then
+                    modeStr = string.format("%dx%d@%d", m.width, m.height, math.floor(hz + 0.5))
+                else
+                    modeStr = string.format("%dx%d@%.2f", m.width, m.height, hz)
+                end
+            else
+                modeStr = "preferred"
+            end
+            table.insert(planned, {
+                name = m.name,
+                mode = modeStr,
+                pos = string.format("%dx0", cursorX),
+                scale = scale,
+            })
+            cursorX = cursorX + lw
+        end
+        for i = #planned, 1, -1 do
+            local p = planned[i]
+            hl.monitor({
+                output   = p.name,
+                disabled = false,
+                mode     = p.mode,
+                position = p.pos,
+                scale    = p.scale,
+            })
+        end
+    end
+
+    hl.monitor({
+        output   = "eDP-1",
+        disabled = false,
+        mode     = "1920x1080@144",
+        position = "0x0",
+        scale    = 1,
+    })
+    hl.exec_cmd("hyprctl reload")
+end, { locked = true })
+
 -- Clean exit back to login manager (SDDM / KDE fallback)
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd("command -v hyprshutdown >/dev/null 2>&1 && hyprshutdown || hyprctl dispatch 'hl.dsp.exit()'"))
 

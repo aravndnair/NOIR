@@ -4,3 +4,4 @@ singleton OsdService 1.0 OsdService.qml
 singleton SystemService 1.0 SystemService.qml
 singleton ControlService 1.0 ControlService.qml
 singleton NotificationService 1.0 NotificationService.qml
+singleton DisplayService 1.0 DisplayService.qml

@@ -1,0 +1,907 @@
+#!/usr/bin/env python3
+"""NOIR monitor-independent display mode controller and recovery helper."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+INTERNAL_RE = re.compile(r"^(eDP|LVDS|DSI)-")
+DRM_ROOT = Path("/sys/class/drm")
+DEFAULT_INTERNAL_MODE = "1920x1080@144"
+WAIT_TIMEOUT_S = 3.5
+WAIT_STEP_S = 0.15
+
+
+def runtime_dir() -> Path:
+    base = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return Path(base)
+
+
+LOCK_PATH = runtime_dir() / "noir-display.lock"
+STATE_PATH = runtime_dir() / "noir-display-state.json"
+ROLLBACK_TOKEN_PATH = runtime_dir() / "noir-display-rollback.json"
+TEST_TOKEN_PATH = runtime_dir() / "noir-display-rollback-test.json"
+TEST_OK_PATH = runtime_dir() / "noir-display-rollback-test.ok"
+
+
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def resolve_hypr_instance(requested: str | None = None) -> str:
+    """Resolve and verify a live Hyprland instance signature (TTY-safe)."""
+    cand = (requested or os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or "").strip()
+    out = subprocess.check_output(["hyprctl", "instances", "-j"], text=True, timeout=5)
+    raw = json.loads(out)
+    if not isinstance(raw, list):
+        raise RuntimeError("hyprctl instances -j returned non-array JSON")
+
+    live: list[dict[str, Any]] = []
+    for inst in raw:
+        sig = str(inst.get("instance", ""))
+        pid = int(inst.get("pid", 0) or 0)
+        sock = runtime_dir() / "hypr" / sig / ".socket.sock"
+        if sig and pid_alive(pid) and sock.is_socket():
+            live.append(inst)
+
+    if cand:
+        matches = [inst for inst in live if inst.get("instance") == cand]
+        if not matches:
+            avail = [str(i.get("instance")) for i in live]
+            raise RuntimeError(
+                f"Requested Hyprland instance '{cand}' is not live/valid. Live instances: {avail}"
+            )
+        return cand
+
+    if len(live) == 1:
+        return str(live[0]["instance"])
+    if len(live) == 0:
+        raise RuntimeError("No live Hyprland instance found under runtime directory.")
+    avail = [f"{i.get('instance')} (pid={i.get('pid')})" for i in live]
+    raise RuntimeError(
+        f"Multiple live Hyprland instances found; pass --instance explicitly: {avail}"
+    )
+
+
+def hypr_env(sig: str) -> dict[str, str]:
+    env = os.environ.copy()
+    env["HYPRLAND_INSTANCE_SIGNATURE"] = sig
+    return env
+
+
+def hyprctl(args: list[str], sig: str) -> str:
+    return subprocess.check_output(["hyprctl", *args], env=hypr_env(sig), text=True, timeout=8)
+
+
+def hyprctl_json(args: list[str], sig: str) -> Any:
+    return json.loads(hyprctl(["-j", *args], sig))
+
+
+def read_drm_connectors() -> dict[str, dict[str, str]]:
+    """Return physical DRM connector states keyed by output name (e.g. eDP-1, HDMI-A-1)."""
+    connectors: dict[str, dict[str, str]] = {}
+    if not DRM_ROOT.exists():
+        return connectors
+    for entry in sorted(DRM_ROOT.iterdir()):
+        status_file = entry / "status"
+        if not status_file.is_file():
+            continue
+        name = re.sub(r"^card[0-9]+-", "", entry.name)
+        try:
+            status = status_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            status = "unknown"
+        enabled_file = entry / "enabled"
+        enabled = "unknown"
+        if enabled_file.is_file():
+            try:
+                enabled = enabled_file.read_text(encoding="utf-8").strip()
+            except OSError:
+                pass
+        connectors[name] = {"status": status, "enabled": enabled}
+    return connectors
+
+
+def is_synthetic_output(name: str) -> bool:
+    return not name or name == "FALLBACK" or name.startswith("HEADLESS-")
+
+
+def is_internal_output(name: str) -> bool:
+    return bool(INTERNAL_RE.match(name))
+
+
+def get_real_monitors(sig: str, include_all: bool = True) -> list[dict[str, Any]]:
+    args = ["monitors", "all"] if include_all else ["monitors"]
+    raw = hyprctl_json(args, sig)
+    if not isinstance(raw, list):
+        return []
+    return [m for m in raw if not is_synthetic_output(str(m.get("name", "")))]
+
+
+def is_monitor_usable(mon: dict[str, Any]) -> bool:
+    return (
+        not bool(mon.get("disabled", False))
+        and bool(mon.get("dpmsStatus", True))
+        and int(mon.get("width", 0) or 0) > 0
+        and int(mon.get("height", 0) or 0) > 0
+    )
+
+
+def format_mode(width: int, height: int, refresh: float) -> str:
+    if width <= 0 or height <= 0:
+        return "preferred"
+    if refresh <= 0:
+        return f"{width}x{height}"
+    if abs(refresh - round(refresh)) < 0.05:
+        return f"{width}x{height}@{int(round(refresh))}"
+    return f"{width}x{height}@{refresh:.2f}"
+
+
+MODE_DIMS_RE = re.compile(r"^(\d+)x(\d+)(?:@[\d.]+)?$")
+
+
+def parse_mode_dims(mode_str: str) -> tuple[int, int] | None:
+    m = MODE_DIMS_RE.match((mode_str or "").strip())
+    if not m:
+        return None
+    w, h = int(m.group(1)), int(m.group(2))
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def logical_size_of(
+    mon: dict[str, Any] | None,
+    mode_str: str | None = None,
+    scale: Any = None,
+) -> tuple[int, int]:
+    if mon and int(mon.get("width", 0) or 0) > 0 and int(mon.get("height", 0) or 0) > 0:
+        w, h = int(mon["width"]), int(mon["height"])
+    else:
+        dims = parse_mode_dims(mode_str or "")
+        w, h = dims if dims else (1920, 1080)
+    if mon and int(mon.get("transform", 0) or 0) in (1, 3, 5, 7):
+        w, h = h, w
+    raw_scale = scale if scale is not None else (mon.get("scale", 1) if mon else 1)
+    try:
+        sc = float(raw_scale)
+        if sc <= 0:
+            sc = 1.0
+    except (TypeError, ValueError):
+        sc = 1.0
+    return max(1, math.ceil(w / sc)), max(1, math.ceil(h / sc))
+
+
+def monitors_overlap(monitors: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    rects: list[tuple[str, int, int, int, int]] = []
+    for m in monitors:
+        if not is_monitor_usable(m):
+            continue
+        x = int(m.get("x", 0) or 0)
+        y = int(m.get("y", 0) or 0)
+        lw, lh = logical_size_of(m)
+        rects.append((str(m["name"]), x, y, x + lw, y + lh))
+    overlaps: list[tuple[str, str]] = []
+    for i in range(len(rects)):
+        n1, l1, t1, r1, b1 = rects[i]
+        for j in range(i + 1, len(rects)):
+            n2, l2, t2, r2, b2 = rects[j]
+            if l1 < r2 and r1 > l2 and t1 < b2 and b1 > t2:
+                overlaps.append((n1, n2))
+    return overlaps
+
+
+def intervals_overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    return a[0] < b[1] and a[1] > b[0]
+
+
+def load_cache() -> dict[str, Any]:
+    try:
+        data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_cache(cache: dict[str, Any]) -> None:
+    tmp = STATE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, STATE_PATH)
+
+
+def refresh_cache_from_monitors(monitors: list[dict[str, Any]]) -> dict[str, Any]:
+    cache = load_cache()
+    changed = False
+    for m in monitors:
+        name = str(m.get("name", ""))
+        if not name or not is_monitor_usable(m):
+            continue
+        w = int(m.get("width", 0))
+        h = int(m.get("height", 0))
+        hz = float(m.get("refreshRate", 0.0))
+        scale = m.get("scale", 1)
+        desc = str(m.get("description", ""))
+        entry = {
+            "description": desc,
+            "width": w,
+            "height": h,
+            "refreshRate": hz,
+            "mode": format_mode(w, h, hz),
+            "scale": scale,
+            "updatedAt": int(time.time()),
+        }
+        if cache.get(name) != entry:
+            cache[name] = entry
+            changed = True
+    if changed:
+        save_cache(cache)
+    return cache
+
+
+def pick_restore_spec(
+    name: str,
+    mon: dict[str, Any] | None,
+    cache: dict[str, Any],
+    fallback_default: str = "preferred",
+) -> tuple[str, Any]:
+    if mon and is_monitor_usable(mon):
+        mode = format_mode(int(mon["width"]), int(mon["height"]), float(mon.get("refreshRate", 0.0)))
+        return mode, mon.get("scale", 1)
+    cached = cache.get(name)
+    if isinstance(cached, dict) and cached.get("mode"):
+        if not mon or not mon.get("description") or cached.get("description") == mon.get("description"):
+            return str(cached["mode"]), cached.get("scale", 1)
+    if is_internal_output(name):
+        return DEFAULT_INTERNAL_MODE, 1
+    return fallback_default, 1
+
+
+def lua_str(val: str) -> str:
+    return json.dumps(val)
+
+
+def apply_hl_monitor(
+    sig: str,
+    *,
+    output: str,
+    mode: str | None = None,
+    position: str | None = None,
+    scale: Any = None,
+    disabled: bool | None = None,
+) -> None:
+    fields = [f"output = {lua_str(output)}"]
+    if disabled is True:
+        fields.append("disabled = true")
+    else:
+        fields.append("disabled = false")
+        if mode is not None:
+            fields.append(f"mode = {lua_str(mode)}")
+        if position is not None:
+            fields.append(f"position = {lua_str(position)}")
+        if scale is not None:
+            if isinstance(scale, (int, float)):
+                fields.append(f"scale = {scale}")
+            else:
+                fields.append(f"scale = {lua_str(str(scale))}")
+    expr = "hl.monitor({ " + ", ".join(fields) + " })"
+    res = hyprctl(["eval", expr], sig).strip()
+    if res and res.lower() != "ok":
+        raise RuntimeError(f"hyprctl eval failed for {expr}: {res}")
+
+
+def wait_for_monitor(sig: str, target_names: set[str], expect_enabled: bool) -> list[dict[str, Any]]:
+    deadline = time.monotonic() + WAIT_TIMEOUT_S
+    last_all: list[dict[str, Any]] = []
+    while time.monotonic() < deadline:
+        last_all = get_real_monitors(sig, include_all=True)
+        by_name = {str(m["name"]): m for m in last_all}
+        if expect_enabled:
+            if any(name in by_name and is_monitor_usable(by_name[name]) for name in target_names):
+                return last_all
+        else:
+            if all((name not in by_name) or bool(by_name[name].get("disabled", False)) for name in target_names):
+                return last_all
+        time.sleep(WAIT_STEP_S)
+    raise RuntimeError(
+        f"Timed out waiting for outputs {sorted(target_names)} expect_enabled={expect_enabled}; "
+        f"state={[ (m.get('name'), m.get('width'), m.get('height'), m.get('disabled')) for m in last_all ]}"
+    )
+
+
+def wait_for_monitor_geometry(
+    sig: str,
+    name: str,
+    *,
+    expected_x: int | None = None,
+    min_x: int | None = None,
+    expected_y: int = 0,
+) -> list[dict[str, Any]]:
+    deadline = time.monotonic() + WAIT_TIMEOUT_S
+    last_all: list[dict[str, Any]] = []
+    while time.monotonic() < deadline:
+        last_all = get_real_monitors(sig, include_all=True)
+        mon = next((m for m in last_all if str(m.get("name", "")) == name), None)
+        if mon and is_monitor_usable(mon):
+            mx = int(mon.get("x", 0) or 0)
+            my = int(mon.get("y", 0) or 0)
+            if (
+                my == expected_y
+                and (expected_x is None or mx == expected_x)
+                and (min_x is None or mx >= min_x)
+            ):
+                return last_all
+        time.sleep(WAIT_STEP_S)
+    raise RuntimeError(
+        f"Timed out waiting for {name} geometry expected_x={expected_x} min_x={min_x} y={expected_y}; "
+        f"state={[ (m.get('name'), m.get('x'), m.get('y'), m.get('width'), m.get('height'), m.get('disabled')) for m in last_all ]}"
+    )
+
+
+def shift_externals_out_of_internal_zone(
+    sig: str,
+    internal_w: int,
+    mon_map: dict[str, dict[str, Any]],
+    cache: dict[str, Any],
+) -> None:
+    active_ext = [
+        m
+        for name, m in mon_map.items()
+        if not is_internal_output(name) and is_monitor_usable(m)
+    ]
+    if not any(int(m.get("x", 0) or 0) < internal_w for m in active_ext):
+        return
+    active_ext.sort(key=lambda m: (int(m.get("x", 0) or 0), str(m["name"])))
+    cursor_x = internal_w
+    moves: list[tuple[str, str, Any, int, int, int]] = []
+    for m in active_ext:
+        ename = str(m["name"])
+        ext_mode, ext_scale = pick_restore_spec(ename, m, cache, "preferred")
+        lw, _ = logical_size_of(m, ext_mode, ext_scale)
+        moves.append((ename, ext_mode, ext_scale, cursor_x, int(m.get("x", 0) or 0), int(m.get("y", 0) or 0)))
+        cursor_x += lw
+    # Move rightmost first so shifting right never crosses an adjacent external monitor
+    for ename, ext_mode, ext_scale, target_x, cur_x, cur_y in reversed(moves):
+        if cur_x == target_x and cur_y == 0:
+            continue
+        apply_hl_monitor(sig, output=ename, mode=ext_mode, position=f"{target_x}x0", scale=ext_scale)
+        wait_for_monitor_geometry(sig, ename, expected_x=target_x)
+
+
+@contextmanager
+def acquire_lock(nonblocking: bool, timeout_s: float = 5.0):
+    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(LOCK_PATH), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if nonblocking:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SystemExit(2)
+        else:
+            deadline = time.monotonic() + timeout_s
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Timed out acquiring noir-display recovery lock")
+                    time.sleep(0.05)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def build_status(sig: str) -> dict[str, Any]:
+    drm = read_drm_connectors()
+    all_mons = get_real_monitors(sig, include_all=True)
+    cache = refresh_cache_from_monitors(all_mons)
+    by_name = {str(m["name"]): m for m in all_mons}
+
+    known_names = set(by_name.keys()) | {k for k, v in drm.items() if v.get("status") == "connected"}
+    internals: list[dict[str, Any]] = []
+    externals: list[dict[str, Any]] = []
+
+    for name in sorted(known_names):
+        mon = by_name.get(name)
+        drm_info = drm.get(name, {})
+        phys_conn = drm_info.get("status") == "connected" if drm_info else (mon is not None)
+        usable = is_monitor_usable(mon) if mon else False
+        cached = cache.get(name, {})
+        entry = {
+            "name": name,
+            "connected": phys_conn,
+            "enabled": usable,
+            "disabled": bool(mon.get("disabled", False)) if mon else phys_conn,
+            "description": (mon.get("description") if mon else None) or cached.get("description") or "",
+            "width": int(mon["width"]) if mon else 0,
+            "height": int(mon["height"]) if mon else 0,
+            "refreshRate": round(float(mon["refreshRate"]), 3) if mon else 0.0,
+            "scale": mon.get("scale", 1) if mon else cached.get("scale", 1),
+            "x": int(mon["x"]) if mon else 0,
+            "y": int(mon["y"]) if mon else 0,
+            "cachedMode": cached.get("mode", ""),
+        }
+        if is_internal_output(name):
+            internals.append(entry)
+        else:
+            externals.append(entry)
+
+    internal_active = any(i["enabled"] for i in internals)
+    external_active = any(e["enabled"] for e in externals)
+    if internal_active and external_active:
+        mode = "extend"
+    elif external_active and not internal_active:
+        mode = "external"
+    elif internal_active and not external_active:
+        mode = "laptop"
+    else:
+        mode = "none"
+
+    has_connected_external = any(e["connected"] for e in externals)
+    rollback_pending = ROLLBACK_TOKEN_PATH.is_file()
+    rollback_deadline: int | None = None
+    if rollback_pending:
+        try:
+            rb_data = json.loads(ROLLBACK_TOKEN_PATH.read_text(encoding="utf-8"))
+            armed_at = int(rb_data.get("armedAt", 0) or 0)
+            timeout_s = int(rb_data.get("timeout", 0) or 0)
+            if armed_at > 0 and timeout_s > 0:
+                rollback_deadline = armed_at + timeout_s
+        except (OSError, json.JSONDecodeError, ValueError, TypeError):
+            rollback_deadline = None
+    overlaps = monitors_overlap(all_mons)
+
+    return {
+        "session": sig,
+        "mode": mode,
+        "hasExternal": has_connected_external,
+        "rollbackPending": rollback_pending,
+        "rollbackDeadline": rollback_deadline,
+        "layoutValid": len(overlaps) == 0,
+        "overlaps": [list(p) for p in overlaps],
+        "internals": internals,
+        "externals": externals,
+        "drm": drm,
+    }
+
+
+def stop_systemd_unit(unit: str, *, timer_only: bool = False) -> None:
+    targets = [f"{unit}.timer"] if timer_only else [f"{unit}.timer", f"{unit}.service"]
+    subprocess.run(
+        ["systemctl", "--user", "stop", *targets],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+    )
+
+
+def arm_rollback_timer(sig: str, seconds: int) -> str:
+    if seconds < 3 or seconds > 300:
+        raise RuntimeError("--rollback must be between 3 and 300 seconds")
+    tok = uuid.uuid4().hex
+    payload = {"token": tok, "instance": sig, "timeout": seconds, "armedAt": int(time.time())}
+    tmp = ROLLBACK_TOKEN_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    os.replace(tmp, ROLLBACK_TOKEN_PATH)
+
+    stop_systemd_unit("noir-display-rollback")
+    self_path = os.path.abspath(__file__)
+    subprocess.check_call(
+        [
+            "systemd-run",
+            "--user",
+            "--quiet",
+            "--unit=noir-display-rollback",
+            f"--on-active={seconds}s",
+            "--timer-property=AccuracySec=100ms",
+            "--collect",
+            self_path,
+            "--instance",
+            sig,
+            "rollback-run",
+            "--token",
+            tok,
+        ],
+        timeout=8,
+    )
+    return tok
+
+
+def clear_rollback_state(*, stop_service: bool = True) -> None:
+    try:
+        ROLLBACK_TOKEN_PATH.unlink()
+    except FileNotFoundError:
+        pass
+    stop_systemd_unit("noir-display-rollback", timer_only=not stop_service)
+
+
+def do_recover(sig: str, *, from_rollback_unit: bool = False) -> dict[str, Any]:
+    clear_rollback_state(stop_service=not from_rollback_unit)
+    st_before = build_status(sig)
+    cache = load_cache()
+    internal_names = [i["name"] for i in st_before["internals"]] or ["eDP-1"]
+    target = internal_names[0]
+    mon_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+    mode, scale = pick_restore_spec(target, mon_map.get(target), cache, DEFAULT_INTERNAL_MODE)
+    est_int_w, _ = logical_size_of(mon_map.get(target), mode, scale)
+
+    # First move any active externals out of [0, est_int_w) so restoring internal at 0x0 never overlaps
+    try:
+        shift_externals_out_of_internal_zone(sig, est_int_w, mon_map, cache)
+    except RuntimeError:
+        pass
+
+    # Then ensure internal display is enabled at 0x0 immediately
+    try:
+        apply_hl_monitor(sig, output=target, mode=mode, position="0x0", scale=scale)
+        wait_for_monitor_geometry(sig, target, expected_x=0)
+    except RuntimeError:
+        pass
+
+    # Reload persistent monitors.lua so desktop returns to known-good Extend / Laptop state
+    hyprctl(["reload"], sig)
+    wait_for_monitor(sig, {target}, expect_enabled=True)
+
+    # Give external HDMI monitors up to 3s to finish link-training after reload
+    had_ext = st_before["hasExternal"]
+    if had_ext:
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            cur = build_status(sig)
+            if any(e["enabled"] for e in cur["externals"]) and cur["layoutValid"]:
+                return cur
+            time.sleep(0.25)
+        # Fallback: explicitly re-enable connected externals if reload left one disabled
+        return do_extend(sig, None)
+    return build_status(sig)
+
+
+def do_extend(sig: str, rollback_s: int | None) -> dict[str, Any]:
+    st = build_status(sig)
+    cache = load_cache()
+    if not st["internals"]:
+        raise RuntimeError("No internal display found")
+    mon_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+
+    if rollback_s is not None:
+        arm_rollback_timer(sig, rollback_s)
+
+    internal_name = st["internals"][0]["name"]
+    int_mode, int_scale = pick_restore_spec(internal_name, mon_map.get(internal_name), cache, DEFAULT_INTERNAL_MODE)
+    est_int_w, _ = logical_size_of(mon_map.get(internal_name), int_mode, int_scale)
+
+    # Step 1: vacate [0, est_int_w) before enabling internal display at 0x0
+    shift_externals_out_of_internal_zone(sig, est_int_w, mon_map, cache)
+
+    # Step 2: enable internal display at 0x0
+    mon_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+    cur_int = mon_map.get(internal_name)
+    if cur_int and is_monitor_usable(cur_int) and int(cur_int.get("x", 0) or 0) == 0 and int(cur_int.get("y", 0) or 0) == 0:
+        after_int = list(mon_map.values())
+    else:
+        apply_hl_monitor(sig, output=internal_name, mode=int_mode, position="0x0", scale=int_scale)
+        after_int = wait_for_monitor_geometry(sig, internal_name, expected_x=0)
+
+    int_entry = next((m for m in after_int if m["name"] == internal_name), None)
+    actual_int_w, _ = logical_size_of(int_entry, int_mode, int_scale)
+
+    # Step 3: ensure no enabled external remains inside [0, actual_int_w) if actual > estimated, then settle left-to-right
+    mon_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+    if actual_int_w > est_int_w:
+        shift_externals_out_of_internal_zone(sig, actual_int_w, mon_map, cache)
+        mon_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+
+    offset_x = actual_int_w
+    conn_ext = sorted(
+        [e for e in st["externals"] if e["connected"]],
+        key=lambda e: (int(mon_map[e["name"]].get("x", 0) or 0) if e["name"] in mon_map else 0, e["name"]),
+    )
+    for ext in conn_ext:
+        ename = ext["name"]
+        cur_m = mon_map.get(ename)
+        ext_mode, ext_scale = pick_restore_spec(ename, cur_m, cache, "preferred")
+        if cur_m and is_monitor_usable(cur_m) and int(cur_m.get("x", 0) or 0) == offset_x and int(cur_m.get("y", 0) or 0) == 0:
+            after_ext = list(mon_map.values())
+        else:
+            apply_hl_monitor(sig, output=ename, mode=ext_mode, position=f"{offset_x}x0", scale=ext_scale)
+            after_ext = wait_for_monitor_geometry(sig, ename, expected_x=offset_x)
+            mon_map = {str(m["name"]): m for m in after_ext}
+        ext_entry = next((m for m in after_ext if m["name"] == ename), None)
+        ext_w, _ = logical_size_of(ext_entry, ext_mode, ext_scale)
+        offset_x += ext_w
+
+    return build_status(sig)
+
+
+def do_external(sig: str, rollback_s: int | None) -> dict[str, Any]:
+    st = build_status(sig)
+    cache = load_cache()
+    conn_ext = [e for e in st["externals"] if e["connected"]]
+    if not conn_ext:
+        raise RuntimeError("Cannot switch to external-only: no physically connected external monitor")
+
+    mon_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+
+    if rollback_s is not None:
+        arm_rollback_timer(sig, rollback_s)
+
+    # Phase 1: enable/verify externals in non-overlapping positions without invading internal space
+    active_ints = [
+        m for m in mon_map.values() if is_internal_output(str(m["name"])) and is_monitor_usable(m)
+    ]
+    occupied: list[tuple[int, int]] = []
+    for im in active_ints:
+        ix = int(im.get("x", 0) or 0)
+        iw, _ = logical_size_of(im)
+        occupied.append((ix, ix + iw))
+    staging_x = max((right for _, right in occupied), default=0)
+
+    enabled_ext_names: set[str] = set()
+    for ext in conn_ext:
+        ename = ext["name"]
+        cur_m = mon_map.get(ename)
+        ext_mode, ext_scale = pick_restore_spec(ename, cur_m, cache, "preferred")
+        if cur_m and is_monitor_usable(cur_m):
+            cx = int(cur_m.get("x", 0) or 0)
+            cw, _ = logical_size_of(cur_m, ext_mode, ext_scale)
+            cand = (cx, cx + cw)
+            if not any(intervals_overlap(cand, occ) for occ in occupied):
+                wait_for_monitor(sig, {ename}, expect_enabled=True)
+                occupied.append(cand)
+                staging_x = max(staging_x, cand[1])
+                enabled_ext_names.add(ename)
+                continue
+        apply_hl_monitor(sig, output=ename, mode=ext_mode, position=f"{staging_x}x0", scale=ext_scale)
+        after_ext = wait_for_monitor_geometry(sig, ename, expected_x=staging_x)
+        mon_map = {str(m["name"]): m for m in after_ext}
+        ext_entry = next((m for m in after_ext if m["name"] == ename), None)
+        ew, _ = logical_size_of(ext_entry, ext_mode, ext_scale)
+        occupied.append((staging_x, staging_x + ew))
+        staging_x += ew
+        enabled_ext_names.add(ename)
+
+    if not enabled_ext_names:
+        raise RuntimeError("External output verification failed; keeping laptop display active")
+
+    # Phase 2: disable internal panel(s) now that external destination is verified active
+    for intl in st["internals"]:
+        apply_hl_monitor(sig, output=intl["name"], disabled=True)
+        wait_for_monitor(sig, {intl["name"]}, expect_enabled=False)
+
+    # Phase 3: normalize active externals to 0x0 only AFTER internal panel(s) are confirmed disabled
+    cur_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+    ordered_ext = sorted(
+        conn_ext,
+        key=lambda e: (int(cur_map[e["name"]].get("x", 0) or 0) if e["name"] in cur_map else 0, e["name"]),
+    )
+    offset_x = 0
+    for ext in ordered_ext:
+        ename = ext["name"]
+        cur_m = cur_map.get(ename)
+        ext_mode, ext_scale = pick_restore_spec(ename, cur_m, cache, "preferred")
+        if cur_m and is_monitor_usable(cur_m) and int(cur_m.get("x", 0) or 0) == offset_x and int(cur_m.get("y", 0) or 0) == 0:
+            ew, _ = logical_size_of(cur_m, ext_mode, ext_scale)
+        else:
+            apply_hl_monitor(sig, output=ename, mode=ext_mode, position=f"{offset_x}x0", scale=ext_scale)
+            after_ext = wait_for_monitor_geometry(sig, ename, expected_x=offset_x)
+            cur_map = {str(m["name"]): m for m in after_ext}
+            ext_entry = next((m for m in after_ext if m["name"] == ename), None)
+            ew, _ = logical_size_of(ext_entry, ext_mode, ext_scale)
+        offset_x += ew
+
+    final_st = build_status(sig)
+    if final_st["mode"] != "external" or not final_st["layoutValid"]:
+        do_recover(sig)
+        raise RuntimeError(
+            f"Post-transition verification failed (mode={final_st['mode']}, layoutValid={final_st['layoutValid']}); recovered"
+        )
+    return final_st
+
+
+def do_laptop(sig: str, rollback_s: int | None) -> dict[str, Any]:
+    st = build_status(sig)
+    cache = load_cache()
+    if not st["internals"]:
+        raise RuntimeError("Cannot switch to laptop-only: no internal monitor found")
+
+    mon_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+
+    if rollback_s is not None:
+        arm_rollback_timer(sig, rollback_s)
+
+    internal_name = st["internals"][0]["name"]
+    int_mode, int_scale = pick_restore_spec(internal_name, mon_map.get(internal_name), cache, DEFAULT_INTERNAL_MODE)
+    est_int_w, _ = logical_size_of(mon_map.get(internal_name), int_mode, int_scale)
+
+    # Step 1: vacate [0, est_int_w) before enabling internal display at 0x0
+    shift_externals_out_of_internal_zone(sig, est_int_w, mon_map, cache)
+
+    # Step 2: enable and verify internal display at 0x0 BEFORE disabling external display(s)
+    mon_map = {str(m["name"]): m for m in get_real_monitors(sig, include_all=True)}
+    cur_int = mon_map.get(internal_name)
+    if not (cur_int and is_monitor_usable(cur_int) and int(cur_int.get("x", 0) or 0) == 0 and int(cur_int.get("y", 0) or 0) == 0):
+        apply_hl_monitor(sig, output=internal_name, mode=int_mode, position="0x0", scale=int_scale)
+        wait_for_monitor_geometry(sig, internal_name, expected_x=0)
+
+    # Step 3: disable external display(s)
+    for ext in st["externals"]:
+        if ext["enabled"] or ext["connected"]:
+            apply_hl_monitor(sig, output=ext["name"], disabled=True)
+            wait_for_monitor(sig, {ext["name"]}, expect_enabled=False)
+
+    final_st = build_status(sig)
+    if not any(i["enabled"] for i in final_st["internals"]) or not final_st["layoutValid"]:
+        do_recover(sig)
+        raise RuntimeError("Internal display verification failed after laptop switch; recovered")
+    return final_st
+
+
+def do_confirm(sig: str) -> dict[str, Any]:
+    st = build_status(sig)
+    active_count = sum(1 for m in st["internals"] + st["externals"] if m["enabled"])
+    if active_count < 1:
+        rec = do_recover(sig)
+        raise RuntimeError(f"Refused confirm with 0 active displays; executed recovery: {rec['mode']}")
+    clear_rollback_state()
+    return build_status(sig)
+
+
+def do_rollback_run(token: str, sig: str) -> int:
+    try:
+        data = json.loads(ROLLBACK_TOKEN_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        print("noop: no pending rollback token")
+        return 0
+    if data.get("token") != token:
+        print("noop: rollback token mismatch (superseded or confirmed)")
+        return 0
+    with acquire_lock(nonblocking=False, timeout_s=5.0):
+        # Re-read inside lock in case confirm completed while waiting
+        try:
+            latest = json.loads(ROLLBACK_TOKEN_PATH.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            print("noop: rollback cleared before execution")
+            return 0
+        if latest.get("token") != token:
+            print("noop: rollback token changed while waiting")
+            return 0
+        res = do_recover(sig, from_rollback_unit=True)
+        print(json.dumps(res, indent=2))
+    return 0
+
+
+def do_test_rollback(sig: str, seconds: int) -> dict[str, Any]:
+    if seconds < 1 or seconds > 60:
+        raise RuntimeError("test-rollback delay must be 1..60 seconds")
+    tok = uuid.uuid4().hex
+    try:
+        TEST_OK_PATH.unlink()
+    except FileNotFoundError:
+        pass
+    TEST_TOKEN_PATH.write_text(json.dumps({"token": tok, "armedAt": int(time.time())}), encoding="utf-8")
+    stop_systemd_unit("noir-display-rollback-test")
+    self_path = os.path.abspath(__file__)
+    subprocess.check_call(
+        [
+            "systemd-run",
+            "--user",
+            "--quiet",
+            "--unit=noir-display-rollback-test",
+            f"--on-active={seconds}s",
+            "--timer-property=AccuracySec=100ms",
+            "--collect",
+            self_path,
+            "--instance",
+            sig,
+            "test-rollback-fire",
+            "--token",
+            tok,
+        ],
+        timeout=8,
+    )
+    return {"armed": True, "token": tok, "seconds": seconds, "marker": str(TEST_OK_PATH)}
+
+
+def do_test_rollback_fire(token: str) -> int:
+    try:
+        data = json.loads(TEST_TOKEN_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    if data.get("token") != token:
+        return 0
+    TEST_TOKEN_PATH.unlink(missing_ok=True)
+    TEST_OK_PATH.write_text(
+        json.dumps({"ok": True, "token": token, "firedAt": int(time.time()), "pid": os.getpid()}),
+        encoding="utf-8",
+    )
+    return 0
+
+
+def main() -> int:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--instance",
+        default=argparse.SUPPRESS,
+        help="Explicit Hyprland instance signature (optional if unique live session)",
+    )
+
+    parser = argparse.ArgumentParser(prog="noir-display", parents=[common], description="NOIR display mode controller")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("status", parents=[common], help="Inspect current display modes and physical connectors")
+    for mode_name in ("extend", "external", "laptop"):
+        p = sub.add_parser(mode_name, parents=[common], help=f"Switch display mode to {mode_name}")
+        p.add_argument("--rollback", type=int, default=None, help="Arm independent rollback timer (seconds)")
+    sub.add_parser("recover", parents=[common], help="Restore internal display and reload persistent monitor configuration")
+    sub.add_parser("confirm", parents=[common], help="Confirm current transition and cancel pending rollback timer")
+
+    p_rb = sub.add_parser("rollback-run", parents=[common], help=argparse.SUPPRESS)
+    p_rb.add_argument("--token", required=True)
+
+    p_tr = sub.add_parser("test-rollback", parents=[common], help="Harmless timed rollback expiration test (does not touch displays)")
+    p_tr.add_argument("seconds", nargs="?", type=int, default=3)
+
+    p_tf = sub.add_parser("test-rollback-fire", parents=[common], help=argparse.SUPPRESS)
+    p_tf.add_argument("--token", required=True)
+
+    args = parser.parse_args()
+
+    try:
+        sig = resolve_hypr_instance(getattr(args, "instance", None))
+        if args.cmd == "status":
+            print(json.dumps(build_status(sig), indent=2))
+            return 0
+        if args.cmd == "test-rollback-fire":
+            return do_test_rollback_fire(args.token)
+        if args.cmd == "rollback-run":
+            return do_rollback_run(args.token, sig)
+        if args.cmd == "test-rollback":
+            print(json.dumps(do_test_rollback(sig, args.seconds), indent=2))
+            return 0
+        if args.cmd == "recover":
+            with acquire_lock(nonblocking=False, timeout_s=5.0):
+                print(json.dumps(do_recover(sig), indent=2))
+            return 0
+        if args.cmd == "confirm":
+            with acquire_lock(nonblocking=False, timeout_s=5.0):
+                print(json.dumps(do_confirm(sig), indent=2))
+            return 0
+
+        with acquire_lock(nonblocking=True):
+            if args.cmd == "extend":
+                print(json.dumps(do_extend(sig, args.rollback), indent=2))
+            elif args.cmd == "external":
+                print(json.dumps(do_external(sig, args.rollback), indent=2))
+            elif args.cmd == "laptop":
+                print(json.dumps(do_laptop(sig, args.rollback), indent=2))
+        return 0
+    except SystemExit:
+        print("Error: another display transition is already in progress (lock held)", file=sys.stderr)
+        raise
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

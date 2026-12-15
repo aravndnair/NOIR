@@ -19,6 +19,23 @@ PanelWindow {
         onTriggered: qsWindow.pendingPower = ""
     }
 
+    Connections {
+        target: DisplayService
+        function onRollbackPendingChanged() {
+            if (DisplayService.rollbackPending) {
+                qsWindow.minimized = false;
+                qsWindow.open = true;
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        if (DisplayService.rollbackPending) {
+            qsWindow.minimized = false;
+            qsWindow.open = true;
+        }
+    }
+
     anchors.top: true
     anchors.right: true
     margins.top: minimized ? 48 : 8
@@ -26,7 +43,7 @@ PanelWindow {
     exclusiveZone: 0
 
     implicitWidth: 320
-    implicitHeight: 400
+    implicitHeight: 500
     color: "transparent"
 
     mask: Region {
@@ -46,7 +63,7 @@ PanelWindow {
             : (qsWindow.open ? 304 : (qsHover.hovered ? 244 : 236))
         height: qsWindow.minimized
             ? 34
-            : (qsWindow.open ? 364 : 32)
+            : (qsWindow.open ? (DisplayService.rollbackPending ? 464 : 428) : 32)
 
         Behavior on width {
             SpringAnimation { spring: 4.5; damping: 0.32; epsilon: 0.25 }
@@ -100,7 +117,10 @@ PanelWindow {
                     } else {
                         qsWindow.open = !qsWindow.open;
                         qsWindow.pendingPower = "";
-                        if (qsWindow.open) ControlService.refresh();
+                        if (qsWindow.open) {
+                            ControlService.refresh();
+                            DisplayService.refresh(true);
+                        }
                     }
                 }
             }
@@ -336,6 +356,149 @@ PanelWindow {
                         cursorShape: Qt.PointingHandCursor
                         onPressed: mouse => ControlService.setBrightness((mouse.x / width) * 100)
                         onPositionChanged: mouse => { if (pressed) ControlService.setBrightness((mouse.x / width) * 100); }
+                    }
+                }
+            }
+
+            // Displays mode selector: EXTEND · EXTERNAL · LAPTOP
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 5
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    NoirText {
+                        text: "DISPLAYS"
+                        variant: "label"
+                        highlight: true
+                    }
+                    Item { Layout.fillWidth: true }
+                    NoirText {
+                        variant: "mono"
+                        font.pixelSize: 10
+                        highlight: DisplayService.lastError.length > 0
+                        muted: DisplayService.lastError.length === 0
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 165
+                        text: {
+                            if (DisplayService.lastError.length > 0) return DisplayService.lastError;
+                            if (DisplayService.busy) return "SWITCHING...";
+                            if (DisplayService.statusReady && !DisplayService.hasExternal) return "NO EXT";
+                            return "";
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Repeater {
+                        model: [
+                            { id: "extend",   label: "EXTEND" },
+                            { id: "external", label: "EXTERNAL" },
+                            { id: "laptop",   label: "LAPTOP" }
+                        ]
+
+                        Rectangle {
+                            required property var modelData
+                            readonly property bool available: modelData.id === "laptop" ? DisplayService.hasInternal : DisplayService.hasExternal
+                            readonly property bool selected: DisplayService.mode === modelData.id
+                            readonly property bool enabledBtn: DisplayService.statusReady && available && !DisplayService.busy && !DisplayService.rollbackPending
+
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 28
+                            radius: Theme.radiusSharp
+                            opacity: (available || selected) ? 1.0 : 0.35
+                            color: selected
+                                ? Theme.ivory
+                                : (dispMouse.containsMouse && enabledBtn ? Theme.graphite : Theme.obsidian)
+                            border.width: 1
+                            border.color: selected
+                                ? Theme.pureWhite
+                                : (dispMouse.containsMouse && enabledBtn ? Theme.ivory : Theme.charcoal)
+
+                            Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+                            NoirText {
+                                anchors.centerIn: parent
+                                text: modelData.label
+                                variant: "label"
+                                font.pixelSize: 9
+                                color: selected ? Theme.obsidian : (dispMouse.containsMouse && enabledBtn ? Theme.pureWhite : Theme.ivory)
+                            }
+
+                            MouseArea {
+                                id: dispMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: enabledBtn
+                                cursorShape: enabledBtn ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: DisplayService.setMode(modelData.id)
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: DisplayService.rollbackPending
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+                        radius: Theme.radiusSharp
+                        color: keepMouse.containsMouse && !DisplayService.busy ? Theme.pureWhite : Theme.ivory
+                        border.width: 1
+                        border.color: Theme.pureWhite
+
+                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+                        NoirText {
+                            anchors.centerIn: parent
+                            text: "KEEP (" + DisplayService.rollbackSecondsLeft + "s)"
+                            variant: "label"
+                            font.pixelSize: 9
+                            color: Theme.obsidian
+                        }
+
+                        MouseArea {
+                            id: keepMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: !DisplayService.busy
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: DisplayService.confirm()
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+                        radius: Theme.radiusSharp
+                        color: revertMouse.containsMouse && !DisplayService.busy ? Theme.graphite : Theme.obsidian
+                        border.width: 1
+                        border.color: revertMouse.containsMouse && !DisplayService.busy ? Theme.pureWhite : Theme.ivory
+
+                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+                        NoirText {
+                            anchors.centerIn: parent
+                            text: "REVERT"
+                            variant: "label"
+                            font.pixelSize: 9
+                            color: revertMouse.containsMouse && !DisplayService.busy ? Theme.pureWhite : Theme.ivory
+                        }
+
+                        MouseArea {
+                            id: revertMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: !DisplayService.busy
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: DisplayService.recover()
+                        }
                     }
                 }
             }

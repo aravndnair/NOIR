@@ -5,6 +5,7 @@ import "./components"
 import "./island"
 import "./dock"
 import "./dashboard"
+import "./services"
 
 ShellRoot {
     id: root
@@ -50,6 +51,9 @@ ShellRoot {
                 || n === "movewindow" || n === "movewindowv2") {
                 root.pendingToplevelSync = true;
                 matched = true;
+            } else if (n === "monitoradded" || n === "monitoraddedv2"
+                || n === "monitorremoved" || n === "monitorremovedv2") {
+                DisplayService.scheduleRefresh();
             }
             if (matched && !hyprSyncTimer.running) {
                 hyprSyncTimer.start();
