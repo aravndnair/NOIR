@@ -44,7 +44,7 @@ PanelWindow {
         readonly property int alertsHeight: NotificationService.count > 0
             ? Math.min(300, 94 + NotificationService.count * 58)
             : 148
-        readonly property int mediaHeight: islandWindow.hasMedia ? 198 : 150
+        readonly property int mediaHeight: islandWindow.hasMedia ? (Theme.grace ? 230 : 198) : 150
 
         width: islandWindow.expanded
             ? 400
@@ -113,7 +113,7 @@ PanelWindow {
                 }
 
                 NoirText {
-                    text: NotificationService.activeNotif ? NotificationService.activeNotif.app : "SYSTEM"
+                    text: (Theme.grace ? "TWO FINGERS  ·  " : "") + (NotificationService.activeNotif ? NotificationService.activeNotif.app : "SYSTEM")
                     variant: "label"
                     highlight: true
                     Layout.fillWidth: true
@@ -247,7 +247,7 @@ PanelWindow {
                 }
 
                 NoirText {
-                    text: (!islandWindow.expanded && islandWindow.hasMedia) ? MediaService.title : "NOIR"
+                    text: (!islandWindow.expanded && islandWindow.hasMedia) ? MediaService.title : (Theme.grace ? "GRACE" : "NOIR")
                     variant: (!islandWindow.expanded && islandWindow.hasMedia) ? "body" : "label"
                     highlight: true
                     elide: Text.ElideRight
@@ -350,7 +350,7 @@ PanelWindow {
                     NoirText {
                         id: mediaTabTxt
                         anchors.centerIn: parent
-                        text: "MEDIA"
+                        text: Theme.grace ? "MIDRA" : "MEDIA"
                         variant: "label"
                         highlight: islandWindow.activeTab === "media"
                         muted: islandWindow.activeTab !== "media"
@@ -432,7 +432,15 @@ PanelWindow {
                     spacing: Theme.spaceMd
                     visible: islandWindow.hasMedia
 
+                    GraceMediaArt {
+                        visible: Theme.grace
+                        Layout.preferredWidth: 88
+                        Layout.preferredHeight: 88
+                        album: Theme.grace ? (MediaService.artUrl || "") : ""
+                    }
+
                     NoirSurface {
+                        visible: !Theme.grace
                         Layout.preferredWidth: 56
                         Layout.preferredHeight: 56
                         elevated: true
@@ -442,7 +450,7 @@ PanelWindow {
                             id: artImage
                             anchors.fill: parent
                             anchors.margins: 1
-                            source: MediaService.artUrl
+                            source: Theme.grace ? "" : MediaService.artUrl
                             fillMode: Image.PreserveAspectCrop
                             visible: false
                         }
@@ -457,7 +465,7 @@ PanelWindow {
 
                         NoirText {
                             anchors.centerIn: parent
-                            text: "NOIR"
+                            text: Theme.grace ? "GRACE" : "NOIR"
                             variant: "label"
                             visible: artImage.status !== Image.Ready
                         }
@@ -549,10 +557,16 @@ PanelWindow {
                     Layout.fillHeight: true
                     visible: !islandWindow.hasMedia
 
+                    Image {
+                        visible: Theme.grace
+                        Layout.preferredWidth: 52
+                        Layout.preferredHeight: 52
+                        source: Theme.grace ? Qt.resolvedUrl("../grace/midra.png") : ""
+                    }
                     ColumnLayout {
                         spacing: 2
                         NoirText {
-                            text: "DYNAMIC ISLAND"
+                            text: Theme.grace ? "MIDRA" : "DYNAMIC ISLAND"
                             variant: "label"
                         }
                         NoirText {

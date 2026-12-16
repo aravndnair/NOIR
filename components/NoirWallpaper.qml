@@ -27,7 +27,7 @@ PanelWindow {
     // 1. Background layer: B&W matte + grain wallpaper
     Image {
         anchors.fill: parent
-        source: Qt.resolvedUrl("../assets/wallpapers/resized-Code_Generated_Image.jpg")
+        source: Theme.grace ? "" : Qt.resolvedUrl("../assets/wallpapers/resized-Code_Generated_Image.jpg")
         fillMode: Image.PreserveAspectCrop
         horizontalAlignment: Image.AlignHCenter
         verticalAlignment: Image.AlignVCenter
@@ -36,9 +36,16 @@ PanelWindow {
         mipmap: true
     }
 
+    Loader {
+        anchors.fill: parent
+        active: Theme.grace
+        sourceComponent: Component { GraceWallpaper {} }
+    }
+
     // 2. Middle layer: Zemon-style block clock (always visible, matte Ivory)
     BlockClock {
         id: bigClock
+        visible: !Theme.grace
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.horizontalCenterOffset: -Math.round(parent.width * 0.09)
         y: Math.round(parent.height * 0.10)
@@ -52,6 +59,7 @@ PanelWindow {
 
     // 2.5 Soft radial fade behind the sculpture's head/neck
     Canvas {
+        visible: !Theme.grace
         anchors.fill: parent
         onPaint: {
             const ctx = getContext("2d");
@@ -71,6 +79,7 @@ PanelWindow {
     // Date positioned cleanly below the clock in the open dark space on the left
     Text {
         x: Math.round(parent.width * 0.14)
+        visible: !Theme.grace
         y: Math.round(parent.height * 0.38)
         text: Qt.formatDateTime(clock.date, "dddd // dd MMM").toUpperCase()
         font.family: Theme.fontMono
@@ -85,11 +94,53 @@ PanelWindow {
     Image {
         anchors.fill: parent
         source: Qt.resolvedUrl("../assets/wallpapers/resized-Code_Generated_Image_fg.png")
+        visible: !Theme.grace
         fillMode: Image.PreserveAspectCrop
         horizontalAlignment: Image.AlignHCenter
         verticalAlignment: Image.AlignVCenter
         asynchronous: false
         smooth: true
         mipmap: true
+    }
+
+    Column {
+        visible: Theme.grace
+        x: parent.width * 0.09
+        y: parent.height * 0.32
+        spacing: 12
+        Text {
+            text: "G R A C E    /    " + Qt.formatDateTime(clock.date, "ddd dd MMM").toUpperCase()
+            color: Theme.ivory
+            font.family: Theme.fontMono
+            font.letterSpacing: 2
+            font.pixelSize: 13
+        }
+        Text {
+            text: Qt.formatDateTime(clock.date, "HH:mm")
+            font.family: Theme.fontMono
+            font.pixelSize: Math.round(wallpaperWindow.width * 0.078)
+            color: Theme.pureWhite
+        }
+        Rectangle {
+            width: 188
+            height: 36
+            border.color: Theme.ivory
+            color: toggle.containsMouse ? Theme.graphite : "transparent"
+            Text {
+                anchors.centerIn: parent
+                text: Theme.muted ? "UNLOCK  /  MUTED" : "UNLOCK  /  SOUND ON"
+                font.family: Theme.fontMono
+                font.letterSpacing: 1
+                font.pixelSize: 12
+                color: Theme.ivory
+            }
+            MouseArea {
+                id: toggle
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                hoverEnabled: true
+                onClicked: Quickshell.execDetached(["bash", Quickshell.env("HOME") + "/NOIR/grace/control", "mute"])
+            }
+        }
     }
 }

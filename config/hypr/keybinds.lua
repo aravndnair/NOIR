@@ -1,7 +1,7 @@
 -- NOIR — Core keybindings
 local mainMod  = "SUPER"
-local terminal = "kitty"
-local menu     = "wofi --show drun"
+local terminal = "bash ~/NOIR/grace/control terminal"
+local menu     = "bash ~/NOIR/grace/control menu"
 
 -- Applications & window controls
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal))
@@ -13,7 +13,7 @@ hl.bind(mainMod .. " + P",      hl.dsp.window.pseudo())
 hl.bind(mainMod .. " + J",      hl.dsp.layout("togglesplit"))
 
 -- Lock screen
-hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
+hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("bash ~/NOIR/grace/control lock"))
 
 -- Emergency display recovery (restore laptop panel and reload safe monitor rules)
 hl.bind(mainMod .. " + SHIFT + F8", function()
@@ -131,3 +131,6 @@ hl.bind(mainMod .. " + S",         hl.dsp.workspace.toggle_special("minimized"))
 hl.bind("Print",                    hl.dsp.exec_cmd("noir-shot region"))
 hl.bind(mainMod .. " + Shift + P",  hl.dsp.exec_cmd("noir-shot region"))
 hl.bind(mainMod .. " + Print",      hl.dsp.exec_cmd("noir-shot full"))
+
+hl.bind(mainMod .. " + H", hl.dsp.exec_cmd("bash ~/NOIR/grace/control toggle"))
+hl.bind(mainMod .. " + ALT + H", hl.dsp.exec_cmd("bash ~/NOIR/grace/control mute"))

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+if grep -qs "^grace " "$HOME/.local/state/noir/theme"; then
+  exec fastfetch --logo "$HOME/NOIR/grace/malenia.png" --logo-type kitty-direct \
+    --logo-width 28 --logo-height 14 --logo-padding-left 1 --logo-padding-right 3
+fi
 fastfetch \
   --logo "$HOME/NOIR/assets/noir_fetch_logo.png" \
   --logo-type kitty-direct \

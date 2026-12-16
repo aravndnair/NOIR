@@ -47,3 +47,16 @@ hl.config({
         allow_new_top_layers_over_existing_fullscreen = true,
     },
 })
+
+local home = os.getenv("HOME")
+local theme = io.open(home .. "/.local/state/noir/theme", "r")
+if theme then
+    local grace = theme:read("*l") or ""
+    theme:close()
+    if grace:match("^grace ") then
+        hl.config({
+            decoration = { screen_shader = home .. "/NOIR/grace/crt.frag" },
+            general = { col = { active_border = "rgba(ffb938ff)", inactive_border = "rgba(653712ee)" } }
+        })
+    end
+end

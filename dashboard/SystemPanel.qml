@@ -19,7 +19,7 @@ PanelWindow {
     exclusiveZone: 0
 
     implicitWidth: 276
-    implicitHeight: 320
+    implicitHeight: Theme.grace ? 540 : 320
     color: "transparent"
 
     Item {
@@ -37,11 +37,25 @@ PanelWindow {
             spacing: 13
 
             NoirText {
-                text: "SYSTEM"
+                text: Theme.grace ? "RADAHN // SYSTEM" : "SYSTEM"
                 variant: "label"
                 highlight: true
                 font.pixelSize: 12
                 font.letterSpacing: 3.0
+            }
+
+            Image {
+                visible: Theme.grace
+                Layout.fillWidth: true
+                Layout.preferredHeight: 140
+                source: Theme.grace ? Qt.resolvedUrl("../grace/radahn.png") : ""
+                smooth: false
+            }
+            GraceHistory {
+                visible: Theme.grace
+                Layout.fillWidth: true
+                cpu: SystemService.cpuPercent
+                gpu: SystemService.gpuPercent
             }
 
             Repeater {

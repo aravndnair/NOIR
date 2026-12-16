@@ -509,7 +509,7 @@ PanelWindow {
                 spacing: 5
 
                 NoirText {
-                    text: "POWER MODE"
+                    text: Theme.grace ? "BAYLE  //  POWER MODE" : "POWER MODE"
                     variant: "label"
                     highlight: true
                 }
@@ -620,7 +620,7 @@ PanelWindow {
                                 qsWindow.pendingPower = "";
                                 qsWindow.open = false;
                                 if (modelData.id === "lock") {
-                                    Quickshell.execDetached({ command: ["sh", "-c", "pidof hyprlock || hyprlock"] });
+                                    Quickshell.execDetached({ command: ["sh", "-c", "bash ~/NOIR/grace/control lock"] });
                                 } else if (modelData.id === "sleep") {
                                     Quickshell.execDetached({ command: ["systemctl", "suspend"] });
                                 } else if (modelData.id === "reboot") {
