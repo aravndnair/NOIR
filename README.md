@@ -43,6 +43,29 @@ noir-shell logs
 
 ---
 
+## Idle GPU usage
+
+The shared NOIR and GRACE system panel now updates resource rows in place and skips bar animations on refresh. **GPU AVG** shows the mean of three NVIDIA utilization readings taken one second apart.
+
+On an RTX 3050 Mobile running Fedora 45 and Hyprland 0.57.2 at 2560 × 1440 and 144 Hz, idle spikes previously appeared every three seconds. After the panel update, all 20 samples in the follow-up test read 0%. Both tests used the NVIDIA-first session and recorded `nvidia-smi` directly, independently of the widget.
+
+| Idle measurement over 20 seconds | Before | After |
+| --- | ---: | ---: |
+| Peak GPU utilization | 51% | 0% |
+| Mean GPU utilization | 18.1% | 0% |
+| Mean GPU power draw | ~4.6 W | ~4.5 W |
+
+To repeat the test, leave the mouse and keyboard untouched until the results appear. Saving the readings to a file keeps the terminal from redrawing during sampling.
+
+```bash
+log=$(mktemp)
+timeout 20s nvidia-smi --query-gpu=utilization.gpu,power.draw,clocks.gr \
+  --format=csv --loop=1 > "$log"
+cat "$log"
+```
+
+These results cover one idle desktop. GPU activity during window switching or playback can still vary.
+
 ## Roadmap
 
 - **Stage 5 — Responsive Scaling**: Proportional scaling above the `1920x1080` laptop visual reference (`NoirWallpaper` / `BlockClock` and display-size safeguards) with zero change to `1080p` appearance.
