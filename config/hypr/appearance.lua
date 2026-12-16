@@ -55,7 +55,6 @@ if theme then
     theme:close()
     if grace:match("^grace ") then
         hl.config({
-            decoration = { screen_shader = home .. "/NOIR/grace/crt.frag" },
             general = { col = { active_border = "rgba(ffb938ff)", inactive_border = "rgba(653712ee)" } }
         })
     end

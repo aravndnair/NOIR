@@ -16,7 +16,7 @@ Setup initializes the theme and replaces ~/.local/bin/noir-fetch. Back up
 any edits to that helper first. Keep the stock Hyprland Lua entry point
 and hypridle symlink. Log out and back in. No full reinstall is needed.
 
-* Super + H toggles the saved theme. The full-screen shader affects video too.
+* Super + H toggles the saved theme. Application content keeps its normal colors.
 * Super + Alt + H or the button beneath the GRACE clock toggles unlock audio.
   Muting stops the current clip and persists across sessions.
 * Super + Return and Super + D launch amber Kitty and Wofi. Existing windows
@@ -41,7 +41,7 @@ fails, switch back with Super + H or write "noir off" to
 
 [Queen Marika the Eternal, Wallpaper Abyss 1395741](https://wall.alphacoders.com/big.php?i=1395741)
 is the 1920×1080 input. The Qt shader renders a six-level Bayer pattern at
-two screen pixels per cell at scale 1. The Hyprland shader adds global
+two screen pixels per cell at scale 1. The wallpaper shader adds local
 scanlines, vignette and grain. Do not use a processed preview as the input.
 To rebuild the included Qt shader with Qt 6.8 Shader Baker run
 

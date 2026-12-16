@@ -37,7 +37,7 @@ void main() {
     float threshold = (16.*bayer2(cell)+4.*bayer2(cell*.5)+bayer2(cell*.25)+.5)/64.;
     float intensity = smoothstep(.075,.88,lightAt(uv));
     vec3 color = phosphor(floor(5.*intensity+threshold));
-    // Sample the luminous rune at two radii. Hyprland adds the final scanlines and grain.
+    // Sample the luminous rune at two radii.
     float haze = 0.;
     for(int i=0;i<8;i++) {
         float a = float(i)*.78539816;
@@ -45,5 +45,11 @@ void main() {
         haze += max(lightAt(uv+d)-.45,0.)+.45*max(lightAt(uv+d*3.)-.5,0.);
     }
     color += vec3(1.,.39,.04)*haze*.092;
+    // Only the wallpaper texture receives CRT processing.
+    vec2 pixel = floor(qt_TexCoord0 * resolution);
+    float scan = mix(.92, 1., mod(pixel.y, 2.));
+    float grain = fract(52.982 * fract(dot(pixel, vec2(.06711,.00584)))) - .5;
+    vec2 p = qt_TexCoord0 - .5;
+    color = color * scan * (1. - .38 * dot(p,p)) + grain * .035;
     fragColor = vec4(mix(vec3(.012,.006,.002),color,fade),1.)*qt_Opacity;
 }
