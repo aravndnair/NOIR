@@ -70,3 +70,17 @@ digests per portrait and tries the alternate copy after a failed download or
 checksum mismatch. If both fail, setup keeps the installed portrait or shows
 an amber emblem. Run `bash grace/artwork` later to retry. A failed verification
 of either required wallpaper still stops installation.
+
+### Optional HDMI GPU comparison on Fedora
+
+Run `bash grace/gpu-session install` from the repository to add a system-wide
+**Hyprland (NOIR NVIDIA-first)** login choice. It copies the launch command
+from Fedora's regular Hyprland session. Both themes work in either session.
+With AMD and NVIDIA present and NVIDIA HDMI connected at login, it requests
+NVIDIA first via AQ_DRM_DEVICES. Otherwise it uses automatic selection.
+Hotplugging requires a new login to change this order.
+
+Check the requested order with `bash grace/gpu-session status`. Compare idle
+power and window switching in each session at the same refresh rate.
+NVIDIA-first can increase power use. Choose regular Hyprland at login to
+revert and run `bash grace/gpu-session remove` to uninstall the extra entry.

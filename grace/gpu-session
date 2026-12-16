@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# NOIR optional GPU session v1
+set -eu
+
+gpu_order() {
+    local sys=$1 dev=$2 card node vendor status amd= nvidia=
+    for card in "$sys"/card[0-9]*; do
+        [[ ${card##*/} =~ ^card[0-9]+$ ]] || continue
+        node="$dev/${card##*/}"
+        [[ -e $node && -r $card/device/vendor ]] || continue
+        read -r vendor < "$card/device/vendor" || continue
+        case $vendor in
+            0x1002) amd=$node ;;
+            0x10de)
+                for status in "$card"-HDMI-A-*/status; do
+                    if [[ -r $status && $(<"$status") == connected ]]; then
+                        nvidia=$node
+                    fi
+                done ;;
+        esac
+    done
+    if [[ $amd && $nvidia ]]; then
+        printf '%s:%s\n' "$nvidia" "$amd"
+    fi
+}
+
+launch_session() {
+    local order=$1
+    shift
+    unset AQ_DRM_DEVICES
+    if [[ $order ]]; then export AQ_DRM_DEVICES="$order"; fi
+    exec "$@"
+}
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+wrapper=/usr/local/bin/noir-nvidia-first
+sessions=/usr/share/wayland-sessions
+entry=$sessions/hyprland-noir-nvidia.desktop
+order=$(gpu_order /sys/class/drm /dev/dri)
+if [[ ${0##*/} == noir-nvidia-first ]]; then
+    launch_session "$order" "$@"
+fi
+
+case ${1:-status} in
+status)
+    echo "Next NVIDIA-first login: ${order:-automatic}"
+    pid=$(pgrep -u "$UID" -xo Hyprland || true)
+    if [[ $pid && -r /proc/$pid/environ ]]; then
+        tr '\0' '\n' < "/proc/$pid/environ" | grep '^AQ_DRM_DEVICES=' || echo 'Running Hyprland: AQ_DRM_DEVICES unset'
+    else
+        echo 'Hyprland environment unavailable'
+    fi
+    ;;
+install|remove)
+    for file in "$wrapper" "$entry"; do
+        if [[ -L $file ]] || { [[ -e $file ]] && ! grep -Fxq '# NOIR optional GPU session v1' "$file"; }; then
+            echo "Unrecognized file: $file" >&2
+            exit 1
+        fi
+    done
+    if [[ $1 == remove ]]; then
+        sudo rm -f -- "$entry" "$wrapper"
+        exit
+    fi
+    launcher=$(awk '/^\[/{active=($0=="[Desktop Entry]")} active && /^Exec=/{print substr($0,6); exit}' "$sessions/hyprland.desktop")
+    [[ -n $launcher ]] || { echo 'Missing Hyprland Exec line' >&2; exit 1; }
+    temp=$(mktemp)
+    trap 'rm -f "$temp"' EXIT
+    cat >"$temp" <<SESSION
+[Desktop Entry]
+# NOIR optional GPU session v1
+Name=Hyprland (NOIR NVIDIA-first)
+Type=Application
+DesktopNames=Hyprland
+Exec=$wrapper $launcher
+SESSION
+    sudo install -Dm755 -- "$0" "$wrapper"
+    sudo install -m644 -- "$temp" "$entry"
+    echo "Installed. Current HDMI detection gives ${order:-automatic}."
+    ;;
+*) echo 'Usage: bash grace/gpu-session [status|install|remove]' >&2; exit 2 ;;
+esac

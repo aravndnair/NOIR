@@ -29,3 +29,23 @@ if STATUS=1 "$control" lock; then exit 1; fi
 "$control" lock
 printf '\n-c %s\n-c %s\n\n' "$HOME/NOIR/grace/lock.conf" "$HOME/NOIR/grace/lock.conf" | diff - "$HOME/locks"
 echo 'Theme and lock checks passed'
+
+# Exercise the optional session without system files or a display manager.
+source "$HOME/NOIR/grace/gpu-session"
+sys=$HOME/drm
+dev=$HOME/dev
+mkdir -p "$sys"/card{1,10}/device "$sys/card10-HDMI-A-1" "$dev"
+touch "$dev"/card{1,10}
+echo 0x10de > "$sys/card10/device/vendor"
+echo 0x1002 > "$sys/card1/device/vendor"
+echo connected > "$sys/card10-HDMI-A-1/status"
+order=$(gpu_order "$sys" "$dev")
+[[ $order == "$dev/card10:$dev/card1" ]]
+[[ $(launch_session "$order" bash -c 'echo "$AQ_DRM_DEVICES $1"' _ 'two words') == "$order two words" ]]
+echo disconnected > "$sys/card10-HDMI-A-1/status"
+[[ -z $(gpu_order "$sys" "$dev") ]]
+[[ $(AQ_DRM_DEVICES=old launch_session "" bash -c 'echo "${AQ_DRM_DEVICES-auto}"') == auto ]]
+echo connected > "$sys/card10-HDMI-A-1/status"
+unlink "$dev/card1"
+[[ -z $(gpu_order "$sys" "$dev") ]]
+echo 'GPU session tests passed'
