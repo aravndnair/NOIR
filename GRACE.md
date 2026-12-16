@@ -68,3 +68,11 @@ Expand the top island and select MIDRA. Click [Midra by Anato Finnstark](https:/
 to show the current album cover if available. Click again to restore the portrait.
 Changing the album URL resets the portrait. The bars below use NOIR's audio
 visualizer. Opening either panel never triggers dialogue.
+
+## Portrait download warnings
+
+ArtStation may serve different encodings. Setup accepts verified SHA-256
+digests per portrait and tries the alternate copy after a failed download or
+checksum mismatch. If both fail, setup keeps the installed portrait or shows
+an amber emblem. Run `bash grace/artwork` later to retry. A failed verification
+of either required wallpaper still stops installation.
