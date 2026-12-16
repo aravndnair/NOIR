@@ -31,6 +31,9 @@ void main() {
     uv = (uv-.5)*min(vec2(ratio,1./ratio),vec2(1.))+.5;
     // Leave room for the left clock and right system readout.
     uv = (uv-vec2(.54,.49))/.60+.5;
+    // Bend the image near the glass edges, keeping phosphor cells pixel-aligned.
+    vec2 lens = 2. * (uv - .5);
+    uv += .022 * lens * dot(lens, lens);
     vec2 edge = abs(uv-.5);
     float fade = (1.-smoothstep(.30,.5,edge.x))*(1.-smoothstep(.37,.5,edge.y));
     if (fade <= 0.) { fragColor = vec4(.012,.006,.002,1.)*qt_Opacity; return; }

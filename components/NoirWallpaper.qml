@@ -115,11 +115,13 @@ PanelWindow {
             font.letterSpacing: 2
             font.pixelSize: 13
         }
-        Text {
-            text: Qt.formatDateTime(clock.date, "HH:mm")
-            font.family: Theme.fontMono
-            font.pixelSize: Math.round(wallpaperWindow.width * 0.078)
-            color: Theme.pureWhite
+        BlockClock {
+            timeString: Qt.formatDateTime(clock.date, "HH:mm")
+            cellSize: Math.max(8, Math.round(wallpaperWindow.width * 0.012))
+            cellGap: 1
+            digitSpacing: Math.round(cellSize * 0.65)
+            colonExtraGap: Math.round(cellSize * 0.35)
+            blockColor: Theme.ivory
         }
         Rectangle {
             width: 188
