@@ -9,6 +9,7 @@ QtObject {
     property real ramUsedGiB: 0.0
     property real ramTotalGiB: 16.0
     property real ramRatio: 0.0
+    property bool gpuAvailable: false
     property int gpuPercent: 0
     property int gpuTemp: 0
     property int diskUsedGiB: 0
@@ -45,7 +46,9 @@ QtObject {
             "    echo 'GPU:0 0'; exit 0; " +
             "  fi; " +
             "done; " +
-            "nvidia-smi --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | awk -F',' '{gsub(/ /,\"\"); print \"GPU:\" $1 \" \" $2}'"
+            // Sample at 0, 1 and 2 seconds. Release the driver between batches.
+            "LC_ALL=C timeout 2.6s stdbuf -oL nvidia-smi --id=0 --loop=1 --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | " +
+            "awk -F, '$1 ~ /^[ ]*[0-9]+[ ]*$/ {sum+=$1; n++; t=$2+0} END {if(n==3) print \"GPU:\" int(sum/n+0.5), t; else print \"GPU:NA\"}'"
         ]
         running: true
 
@@ -84,6 +87,7 @@ QtObject {
                     root._prevTx = tx;
                 } else if (line.startsWith("GPU:")) {
                     const p = line.slice(4).trim().split(/\s+/);
+                    root.gpuAvailable = p[0] !== "NA";
                     root.gpuPercent = Math.max(0, Math.min(100, parseInt(p[0], 10) || 0));
                     root.gpuTemp    = parseInt(p[1], 10) || 0;
                 }

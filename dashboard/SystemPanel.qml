@@ -59,15 +59,18 @@ PanelWindow {
             }
 
             Repeater {
-                model: [
-                    { icon: "cpu",  name: "CPU",  value: SystemService.cpuPercent + "%", ratio: SystemService.cpuPercent / 100.0 },
-                    { icon: "ram",  name: "RAM",  value: SystemService.ramUsedGiB.toFixed(1) + " / " + SystemService.ramTotalGiB.toFixed(1) + " GiB", ratio: SystemService.ramRatio },
-                    { icon: "gpu",  name: "GPU",  value: SystemService.gpuPercent + "%", ratio: SystemService.gpuPercent / 100.0 },
-                    { icon: "nvme", name: "NVMe", value: SystemService.diskUsedGiB + " / " + SystemService.diskTotalGiB + " GiB", ratio: SystemService.diskRatio }
-                ]
-
+                // Keep delegates alive when telemetry changes.
+                model: 4
                 ColumnLayout {
-                    required property var modelData
+                    required property int index
+                    readonly property var metric: {
+                        switch (index) {
+                        case 0: return { icon: "cpu",  name: "CPU",  value: SystemService.cpuPercent + "%", ratio: SystemService.cpuPercent / 100.0 };
+                        case 1: return { icon: "ram",  name: "RAM",  value: SystemService.ramUsedGiB.toFixed(1) + " / " + SystemService.ramTotalGiB.toFixed(1) + " GiB", ratio: SystemService.ramRatio };
+                        case 2: return { icon: "gpu",  name: "GPU AVG",  value: !SystemService.gpuAvailable ? "—" : SystemService.gpuPercent + "%", ratio: SystemService.gpuPercent / 100.0 };
+                        default: return { icon: "nvme", name: "NVMe", value: SystemService.diskUsedGiB + " / " + SystemService.diskTotalGiB + " GiB", ratio: SystemService.diskRatio };
+                        }
+                    }
                     Layout.fillWidth: true
                     spacing: 5
 
@@ -75,10 +78,10 @@ PanelWindow {
                         Layout.fillWidth: true
                         spacing: Theme.spaceSm
 
-                        NoirIcon { name: modelData.icon; iconColor: Theme.ivory }
-                        NoirText { text: modelData.name; variant: "label"; highlight: true }
+                        NoirIcon { name: metric.icon; iconColor: Theme.ivory }
+                        NoirText { text: metric.name; variant: "label"; highlight: true }
                         Item { Layout.fillWidth: true }
-                        NoirText { text: modelData.value; variant: "mono"; font.pixelSize: 11 }
+                        NoirText { text: metric.value; variant: "mono"; font.pixelSize: 11 }
                     }
 
                     Item {
@@ -88,8 +91,7 @@ PanelWindow {
                         Rectangle {
                             anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
                             color: Theme.ivory
-                            width: Math.max(2, Math.round(parent.width * modelData.ratio))
-                            Behavior on width { NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
+                            width: Math.max(2, Math.round(parent.width * metric.ratio))
                         }
                     }
                 }
