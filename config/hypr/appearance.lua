@@ -46,6 +46,10 @@ hl.config({
     layers = {
         allow_new_top_layers_over_existing_fullscreen = true,
     },
+
+    render = {
+        direct_scanout = 0,
+    },
 })
 
 local home = os.getenv("HOME")
@@ -58,4 +62,25 @@ if theme then
             general = { col = { active_border = "rgba(ffb938ff)", inactive_border = "rgba(653712ee)" } }
         })
     end
+end
+
+local function isNvidiaPrimarySession()
+    local drm = os.getenv("AQ_DRM_DEVICES") or ""
+    local first = drm:match("^([^:]+)")
+    if not first then return false end
+    local card = first:match("/(card%d+)$")
+    if not card then return false end
+    local vf = io.open("/sys/class/drm/" .. card .. "/device/vendor", "r")
+    if not vf then return false end
+    local vendor = (vf:read("*l") or ""):gsub("%s+", "")
+    vf:close()
+    return vendor == "0x10de"
+end
+
+if isNvidiaPrimarySession() then
+    hl.config({
+        cursor = {
+            no_hardware_cursors = 0,
+        },
+    })
 end

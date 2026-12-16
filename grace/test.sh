@@ -11,6 +11,22 @@ for name in pidof hyprctl hyprlock kitty wofi; do
 case ${0##*/} in
 pidof) exit 1 ;;
 hyprlock) echo "$*" >> "$HOME/locks"; exit "${STATUS:-0}" ;;
+hyprctl)
+    echo "$*" >> "$HOME/hyprctl.log"
+    case "${1:-} ${2:-}" in
+    "plugin list")
+        if [[ ${MOCK_CRT_LOADED:-1} == 1 ]]; then
+            echo "Plugin noir-crt by NOIR:"
+        else
+            echo "no plugins loaded"
+        fi ;;
+    "noir-crt toggle")
+        state="$HOME/.local/state/noir/glass"
+        mkdir -p "$(dirname "$state")"
+        val=on
+        if [[ -f $state && $(<"$state") == on ]]; then val=off; fi
+        printf '%s\n' "$val" > "$state" ;;
+    esac ;;
 esac
 MOCK
     chmod +x "$HOME/$name"
@@ -22,9 +38,13 @@ state="$HOME/.local/state/noir/theme"
 [[ $(cat "$state") == grace ]]
 "$control" lock
 "$control" terminal
+: > "$HOME/hyprctl.log"
 "$control" glass
 [[ $(cat "$HOME/.local/state/noir/glass") == on ]]
 "$control" glass
+[[ $(cat "$HOME/.local/state/noir/glass") == off ]]
+if grep -q '^reload$' "$HOME/hyprctl.log"; then exit 1; fi
+MOCK_CRT_LOADED=0 "$control" glass 2>/dev/null
 [[ $(cat "$HOME/.local/state/noir/glass") == off ]]
 "$control" menu
 echo 'grace off' > "$state"

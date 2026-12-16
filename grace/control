@@ -19,13 +19,18 @@ lock)
     exec hyprlock ;;
 glass)
     [[ $mode == grace ]] || exit 0
+    mkdir -p "$dir"
     exec 9>"$dir/control.lock"
     flock 9
-    glass=on
-    if [[ -f $dir/glass && $(<"$dir/glass") == on ]]; then glass=off; fi
-    echo "$glass" > "$dir/glass.tmp"
-    mv "$dir/glass.tmp" "$dir/glass"
-    hyprctl reload ;;
+    if ! hyprctl plugin list 2>/dev/null | grep -q 'noir-crt'; then
+        bash "$base/crt-plugin/manage.sh" load >/dev/null 2>&1 || true
+    fi
+    if hyprctl plugin list 2>/dev/null | grep -q 'noir-crt'; then
+        hyprctl noir-crt toggle >/dev/null
+        exit 0
+    fi
+    echo "noir-crt plugin unavailable or ABI-mismatched; run: bash ~/NOIR/grace/crt-plugin/manage.sh rebuild" >&2
+    exit 0 ;;
 toggle)
     mkdir -p "$dir"
     exec 9>"$dir/control.lock"

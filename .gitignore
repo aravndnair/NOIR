@@ -7,3 +7,9 @@ __pycache__/
 /grace/*.png
 /grace/marika-b.jpg
 /grace/margit.jpg
+
+# Local CRT plugin build artifacts
+/grace/crt-plugin/*.so
+/grace/crt-plugin/*.o
+/grace/crt-plugin/*.abi
+/grace/crt-plugin/build/

@@ -43,33 +43,60 @@ noir-shell logs
 
 ---
 
-## Idle GPU usage
+## GPU Performance, NVIDIA-First & Live CRT Benchmarks
 
-The shared NOIR and GRACE system panel now updates resource rows in place and skips bar animations on refresh. **GPU AVG** shows the mean of three NVIDIA utilization readings taken one second apart.
+Tested on **ASUS / AMD Cezanne iGPU + NVIDIA RTX 3050 Mobile 4 GB**, **Fedora 45**, **NVIDIA driver `615.78.08`**, **Hyprland `0.57.2` (Lua)**, and an external **AOC Q27G4 (`HDMI-A-1`) at `2560 × 1440 @ 144 Hz`** using controlled 125 Hz `/dev/uinput` mouse motion on an empty workspace (`nvidia-smi` unaveraged per-second/500 ms sampling, never masked by telemetry smoothing).
 
-On an RTX 3050 Mobile running Fedora 45 and Hyprland 0.57.2 at 2560 × 1440 and 144 Hz, idle spikes previously appeared every three seconds. After the panel update, all 20 samples in the follow-up test read 0%. Both tests used the NVIDIA-first session and recorded `nvidia-smi` directly, independently of the widget.
+### 1. Session Routing, Hardware Cursors & Direct Scanout
 
-| Idle measurement over 20 seconds | Before | After |
-| --- | ---: | ---: |
-| Peak GPU utilization | 51% | 0% |
-| Mean GPU utilization | 18.1% | 0% |
-| Mean GPU power draw | ~4.6 W | ~4.5 W |
+- `config/hypr/appearance.lua` automatically sets `cursor.no_hardware_cursors = 0` when `AQ_DRM_DEVICES`'s primary card has PCI vendor `0x10de` (NVIDIA), while leaving AMD-primary fallback sessions at default cursor settings.
+- `render.direct_scanout = 0` is set explicitly: enabling `direct_scanout` (`1` or `2`) with fullscreen `vkcube` on NVIDIA `615.78.08` causes `drmModeAddFB2WithModifiers` KMS import failures on `XB24` and swapchain thrashing (`~58.4–58.8%` Hyprland CPU, `P0 1980 MHz`, `30.29–30.52 W`).
 
-To repeat the test, leave the mouse and keyboard untouched until the results appear. Saving the readings to a file keeps the terminal from redrawing during sampling.
+| Session & Cursor Mode (`damage_tracking = 2`, Shader OFF) | Idle GPU | 125 Hz Mouse GPU | Power (125 Hz) | P-State / Clocks | Hyprland CPU | Notes |
+| --- | ---: | ---: | ---: | --- | ---: | --- |
+| AMD-primary (`card1:card0`, default SW cursor) | 0% | 38–40% | 8.34–12.53 W | `P0` 1080–1342 MHz | — | `amd_irq = 128/s` |
+| AMD-primary (`no_hardware_cursors = 0`) | 0% | 40–42% | 13.09–27.02 W | `P0` 1417–1987 MHz | — | Cross-GPU blit overhead |
+| NVIDIA-first (`card0:card1`, SW cursor `no_hw = 2`) | 0% | 9% | 4.55–4.68 W | `P8` 210 / 375 MHz | 16.1–16.4% | `amd_irq = 0/s` |
+| NVIDIA-first + HW cursor (`no_hw = 0`, `ds = 0`) | 0% | **7%** | **4.53–4.61 W** | `P8` 210 / 375 MHz | **13.5%** | `hardwareCursorsInUse = true` |
+
+**NVIDIA-first session installation & rollback:**
 
 ```bash
-log=$(mktemp)
-timeout 20s nvidia-smi --query-gpu=utilization.gpu,power.draw,clocks.gr \
-  --format=csv --loop=1 > "$log"
-cat "$log"
+bash ~/NOIR/grace/gpu-session install   # adds SDDM/DM entry "Hyprland (NOIR NVIDIA-first)"
+bash ~/NOIR/grace/gpu-session status    # checks active card order
+bash ~/NOIR/grace/gpu-session remove    # uninstalls the extra login entry
 ```
 
-These results cover one idle desktop. GPU activity during window switching or playback can still vary.
+To fall back immediately without uninstalling, select regular **Hyprland** at login.
+
+### 2. GRACE Live CRT Plugin (`noir_crt`) vs Native Screen Shader
+
+Native `decoration:screen_shader` with geometric barrel distortion creates horizontal/vertical black lines under `debug:damage_tracking = 2` because Hyprland clears pixels outside the scissor/damage box before the post-pass. `grace/crt-plugin/noir_crt.cpp` hooks `CHyprOpenGLImpl::end` and expands `damage` / `finalDamage` margins (`34 px` at `2560 × 1440`) while keeping `damage_tracking = 2` enabled, compensating KMS hardware cursor coordinates (`CPointerManager::getCursorPosForMonitor`), and bypassing fullscreen apps automatically.
+
+| Curvature Configuration (NVIDIA-first, `2560×1440 @ 144 Hz`, HW Cursor) | Idle GPU | 125 Hz Mouse GPU | Power (125 Hz) | P-State | Hyprland CPU | Hyprland VRAM |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| Shader OFF (`damage_tracking = 2`) | 0% | 8–9% | 6.50–6.56 W | `P8` | 17.9% | 95 MB |
+| Native `glass.frag` + `damage_tracking = 1` | 0% | 36–43% | 9.15–9.30 W | `P5` | 22.3% | 111 MB (+16 MB) |
+| **`noir_crt.so` + `damage_tracking = 2` (permanent)** | **0%** | **9%** | **6.14–6.49 W** | **`P8`** | 20.6% | 111 MB (+16 MB) |
+
+**CPU, VRAM & ABI Compatibility Tradeoffs:**
+- Enabling `noir_crt.so` allocates Hyprland's offscreen screen-shader framebuffer (**+16 MB VRAM**, `95 → 111 MB`) and adds ~`2–3%` Hyprland CPU overhead during active 125 Hz mouse motion while keeping the GPU in `P8` (`210/375 MHz`) and idle utilization at `0%`.
+- The plugin validates exact Hyprland ABI compatibility (`abiHash` / `__hyprland_api_get_hash()`) in both `grace/crt-plugin/manage.sh` and `PLUGIN_INIT`. After Hyprland upgrades, startup falls back safely to flat rendering until you run `bash ~/NOIR/grace/crt-plugin/manage.sh rebuild` (use `install` / `unload` / `uninstall` / `status` to manage).
+
+### 3. GRACE Margit Launcher, Artwork & Physical HDMI Recovery
+
+- **Margit Launcher & Pre-rendered Artwork**: In GRACE (`Super + H`), `Super + D` displays dithered amber Margit artwork beside Wofi (`bash ~/NOIR/grace/artwork --launcher`), and pre-rendered CRT wallpapers avoid continuous idle shader cost.
+- **Physical HDMI Unplug Recovery**: Verified under NVIDIA-first + `noir_crt.so` + `External only` (`HDMI-A-1` `2560×1440 @ 144 Hz`): physically disconnecting HDMI triggered compositor-native `eDP-1` recovery (`noir-zero-recover.last`) automatically before the 120-second rollback deadline, and reconnecting HDMI restored `2560×1440 @ 144 Hz`, hardware cursors, `damage_tracking = 2`, and all NOIR surfaces cleanly with zero crashes.
+
+### 4. Idle Widget Telemetry Verification
+
+The shared NOIR and GRACE system panel updates resource rows in place and skips bar animations on refresh. Earlier 3-second idle telemetry spikes dropped from 51% peak (18.1% mean) to **0%** across 20 consecutive `nvidia-smi --loop=1` samples (~4.5 W idle).
 
 ## Roadmap
 
 - **Stage 5 — Responsive Scaling**: Proportional scaling above the `1920x1080` laptop visual reference (`NoirWallpaper` / `BlockClock` and display-size safeguards) with zero change to `1080p` appearance.
-- **Display Mode Management**: Monitor-independent `Extend`, `External only`, and `Laptop only` modes, Quick Settings `Displays` controls (monitor detection, resolution/refresh selection, persistent preferences), and automatic laptop display recovery if an external monitor disconnects while in external-only mode.
+- **Display Mode Management (Remaining UI Controls)**: Core `Extend`, `External only`, and `Laptop only` switching via `noir-display`, Quick Settings `Displays`, independent timed rollback, and automatic HDMI-unplug recovery are implemented; resolution/refresh-rate selection and persistent per-monitor preferences remain planned.
+- **Animated CRT Distortion Lines**: Optional animated horizontal CRT scan/distortion wave effect for GRACE (planned, not yet implemented).
 
 ---
 
