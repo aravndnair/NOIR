@@ -29,12 +29,22 @@ fetch() {
         done
         echo "Rejected $name download (SHA-256 $actual)" >&2
     done
+    if [[ $name == margit.jpg ]]; then
+        echo "Margit unavailable. Keeping existing artwork or compact search." >&2
+        return 0
+    fi
     if [[ -z $alternate ]]; then
         echo "Cannot verify required wallpaper $name" >&2
         return 1
     fi
     echo "Warning: $name unavailable. Keeping existing portrait or using an amber emblem. Retry with bash grace/artwork." >&2
 }
+fetch margit.jpg https://eldenring.wiki.fextralife.com/file/Elden-Ring/margit-the-fell-omen-boss-elden-ring-wiki-guide.jpg 58c43b12a47e88de8908069cac63470c5a2106c97154ad7b120c6f6bb57b9768
+if [[ ${1:-} == --launcher ]]; then
+    if [[ -s $tmp/margit.jpg ]]; then install -m644 "$tmp/margit.jpg" margit.jpg; fi
+    bash ./render
+    exit
+fi
 fetch marika-b.jpg https://images2.alphacoders.com/139/1395741.jpg ba0d140f9164487f460a99fbc7371384446d0ecd6696489ef834c75810052477
 fetch maliketh https://images6.alphacoders.com/124/1248290.png b7e53432e3b901d959ddfbcc732e3fbf68b1d173b8c740475c8338b89b76a8b2
 fetch malenia 'https://cdna.artstation.com/p/assets/images/images/048/702/502/large/christian-angel-melrtw150.jpg?1650709537' 131a12b8ed30ea570ef6574b5e8e59b4e37d9578cf838e20f3cc927a59af76a2 \
@@ -74,7 +84,7 @@ portrait maliketh 2560x1440+0+0 742x417 4%,79%
     \( -size 2560x1440 tile:"$tmp/lines.png" \) -geometry +0+0 -compose multiply -composite \
     -depth 8 "$tmp/lock.png"
 mv "$tmp/lock.png" "$tmp/maliketh.png"
-for file in marika-b.jpg malenia.png midra.png radahn.png maliketh.png; do
+for file in margit.jpg marika-b.jpg malenia.png midra.png radahn.png maliketh.png; do
     [[ -f "$tmp/$file" ]] || continue
     install -m644 "$tmp/$file" "$file"
 done

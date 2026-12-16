@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export HOME=$(mktemp -d)
-trap 'rm -rf "$HOME"' EXIT
+testRoot=$(mktemp -d)
+export HOME="$testRoot"
+trap 'rm -rf "$testRoot"' EXIT
 ln -s "$(cd "$(dirname "$0")/.." && pwd)" "$HOME/NOIR"
 export PATH="$HOME:$PATH"
 for name in pidof hyprctl hyprlock kitty wofi; do
@@ -49,3 +50,27 @@ echo connected > "$sys/card10-HDMI-A-1/status"
 unlink "$dev/card1"
 [[ -z $(gpu_order "$sys" "$dev") ]]
 echo 'GPU session tests passed'
+
+# Exercise the launcher without depending on locally downloaded portraits.
+export HOME="$HOME/launcher"
+mkdir -p "$HOME/NOIR/grace"
+cp "$control" "$HOME/NOIR/grace/"
+cp "$(dirname "$control")/style.css" "$HOME/NOIR/grace/"
+cat > "$HOME/wofi" <<'MOCK'
+#!/usr/bin/env bash
+echo "$*"
+while (( $# )); do
+    if [[ $1 == --style ]]; then cat "$2"; break; fi
+    shift
+done
+MOCK
+chmod +x "$HOME/wofi"
+export PATH="$HOME:$PATH"
+"$control" toggle
+[[ $("$control" menu) == *"GRACE // SEARCH"* ]]
+echo fixture > "$HOME/NOIR/grace/margit.png"
+launcher=$("$control" menu)
+[[ $launcher == *"--width 686"* && $launcher == *"file://$HOME/NOIR/grace/margit.png"* ]]
+"$control" toggle
+[[ $("$control" menu) == "--show drun" ]]
+echo 'Launcher tests passed'

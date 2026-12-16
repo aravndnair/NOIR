@@ -6,3 +6,4 @@ __pycache__/
 # GRACE artwork is fetched and processed locally.
 /grace/*.png
 /grace/marika-b.jpg
+/grace/margit.jpg

@@ -33,8 +33,9 @@ static float fract(float x) { return x-floorf(x); }
 
 int main(int argc, char **argv) {
     int w = argc == 2 ? atoi(argv[1]) : 0;
-    if (w != 1920 && w != 2560) return 1;
-    int h = w*9/16;
+    int portrait = w == 224;
+    if (!portrait && w != 1920 && w != 2560) return 1;
+    int h = portrait ? 336 : w*9/16;
     unsigned char row[2560*3];
     for (int y=0; y<H; ++y) {
         if (fread(row, 3, W, stdin) != W) return 1;
@@ -45,9 +46,15 @@ int main(int argc, char **argv) {
         for (int x=0; x<w; ++x) {
             int i=x/2, j=y/2;
             float a=((2*i+1.f)/w-.54f)/.60f, b=((2*j+1.f)/h-.49f)/.60f;
+            if (portrait) {
+                a=(2*i+1.f)/w-.5f;
+                b=(2*j+1.f)/h-.5f;
+            }
             float lens=1+.176f*(a*a+b*b);
             float u=.5f+a*lens, v=.5f+b*lens;
             float fade=(1-smooth(.30,.5,fabsf(u-.5f)))*(1-smooth(.37,.5,fabsf(v-.5f)));
+            if (portrait)
+                fade=(1-smooth(.42,.52,fabsf(u-.5f)))*(1-smooth(.43,.53,fabsf(v-.5f)));
             if (fade <= 0) {
                 row[3*x]=3; row[3*x+1]=2; row[3*x+2]=1;
                 continue;
@@ -61,7 +68,9 @@ int main(int argc, char **argv) {
                     +.45f*fmaxf(sample(u+3*dx,v+3*dy)-.5f,0);
             }
             float px=(x+.5f)/w-.5f, py=(y+.5f)/h-.5f;
-            float scan=(y%2 ? 1 : .92f)*(1-.38f*(px*px+py*py));
+            // Bend the phosphor rows toward the centre at the sides of the tube.
+            float phase=(y+.5f-h*.5f)*(1+.09f*px*px);
+            float scan=(.91f+.09f*cosf(phase*2.0943951f))*(1-.38f*(px*px+py*py));
             float grain=fract(52.982f*fract(x*.06711f+y*.00584f))-.5f;
             for (int c=0; c<3; ++c) {
                 float value=(amber[level][c]+glow[c]*haze*.092f)*scan+grain*.035f;

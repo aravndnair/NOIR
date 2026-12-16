@@ -8,7 +8,7 @@ For an existing NOIR installation in ~/NOIR, start with a clean checkout.
     sudo dnf install gcc ImageMagick pipewire-utils curl
     bash grace/setup --artwork
 
-The --artwork option downloads the five credited works, verifies SHA-256
+The --artwork option downloads the six credited works, verifies SHA-256
 hashes and builds the local images. These files are ignored by Git.
 For a new installation, run install.sh on this branch before setup.
 
@@ -26,6 +26,14 @@ Run bash grace/test.sh for isolated logic tests. Verify in a real session
 with hyprctl configerrors, then lock and unlock. If the wallpaper
 fails, switch back with Super + H or write "noir" to
 ~/.local/state/noir/theme from a TTY and restart your session.
+
+## Margit and CRT curvature
+
+In GRACE, Super + D places [Margit, the Fell Omen](https://eldenring.wiki.fextralife.com/Margit,+the+Fell+Omen)
+to the left of Wofi. If the verified portrait is unavailable, search still opens
+at its original width. Run `bash grace/artwork --launcher` to fetch the portrait and rebuild
+the wallpapers. The renderer bakes lens distortion and curved scanlines into
+the artwork, leaving launcher text, videos and games undistorted.
 
 ## Desktop artwork
 

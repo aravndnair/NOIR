@@ -30,7 +30,31 @@ terminal)
     if [[ $mode == grace ]]; then exec kitty -c "$base/kitty.conf"; fi
     exec kitty ;;
 menu)
-    if [[ $mode == grace ]]; then exec wofi --show drun --style "$base/style.css" --prompt Melina; fi
+    if [[ $mode == grace ]]; then
+        if [[ -s $base/margit.png ]]; then
+            # GTK needs an absolute URL when Wofi loads CSS from memory.
+            css=$(mktemp --suffix=.css)
+            trap 'rm -f "$css"' EXIT
+            cat "$base/style.css" > "$css"
+            cat >> "$css" <<CSS
+window {
+    background-image: url("file://$base/margit.png");
+    background-repeat: no-repeat;
+    background-position: left center;
+    background-size: 224px 336px;
+    border-radius: 14px;
+}
+#outer-box {
+    margin-left: 224px;
+    padding-left: 12px;
+    border-left: 1px solid #764117;
+}
+CSS
+            wofi --show drun --width 686 --height 340 --style "$css" --prompt "MARGIT // SEARCH"
+            exit
+        fi
+        exec wofi --show drun --style "$base/style.css" --prompt "GRACE // SEARCH"
+    fi
     exec wofi --show drun ;;
 *) exit 2 ;;
 esac

@@ -16,4 +16,10 @@ for width in 1920 2560; do
         "$im" -size "$size" -depth 8 rgb:- -strip "$tmp/marika-$width.png"
     echo "Rendered GRACE at $size"
 done
+if [[ -s margit.jpg ]]; then
+    "$im" margit.jpg -crop 140x169+80+0 +repage -evaluate multiply 0.89 -resize '1920x1080!' -depth 8 rgb:- |
+        "$tmp/render" 224 |
+        "$im" -size 224x336 -depth 8 rgb:- -strip "$tmp/margit.png"
+    mv "$tmp/margit.png" .
+fi
 mv "$tmp"/marika-*.png .
