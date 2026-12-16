@@ -133,3 +133,5 @@ hl.bind(mainMod .. " + Shift + P",  hl.dsp.exec_cmd("noir-shot region"))
 hl.bind(mainMod .. " + Print",      hl.dsp.exec_cmd("noir-shot full"))
 
 hl.bind(mainMod .. " + H", hl.dsp.exec_cmd("bash ~/NOIR/grace/control toggle"))
+hl.bind(mainMod .. " + SHIFT + H", hl.dsp.exec_cmd("bash ~/NOIR/grace/control glass"))
+require("glass")

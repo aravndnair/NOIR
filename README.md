@@ -76,4 +76,4 @@ These results cover one idle desktop. GPU activity during window switching or pl
 ## Known Deferred Issues
 
 - **NOIR-BUG-002**: Intermittent tiled-window content-resizing lag.
-- **NOIR-BUG-003**: Dock-launched applications inheriting `noir-shell.service`'s cgroup (`KillMode=control-group`), causing them to terminate when the shell service is stopped or restarted.
+- **NOIR-BUG-003**: New dock launches use separate systemd user scopes. Older applications still inside `noir-shell.service` can close on restart. Check `systemd-cgls --user-unit=noir-shell.service` and save work before restarting.

@@ -35,6 +35,19 @@ at its original width. Run `bash grace/artwork --launcher` to fetch the portrait
 the wallpapers. The renderer bakes lens distortion and curved scanlines into
 the artwork, leaving launcher text, videos and games undistorted.
 
+### Optional whole-screen glass
+
+While in GRACE, press **Super + Shift + H** to toggle a saved screen shader.
+It starts off. The shader curves the desktop, rounds the corners and darkens
+the edges slightly without applying an amber tint. It pauses across all
+outputs when a visible workspace reports fullscreen. Toggle it off for
+windowed colour work or if the pointer looks offset. It adds a rendering
+pass, so compare GPU use with it off and on before keeping it enabled.
+
+To disable from a terminal, run
+`echo off > ~/.local/state/noir/glass && hyprctl reload`.
+NOIR and the pre-rendered artwork work independently of this option.
+
 ## Desktop artwork
 
 [Queen Marika the Eternal, Wallpaper Abyss 1395741](https://wall.alphacoders.com/big.php?i=1395741)

@@ -22,6 +22,10 @@ state="$HOME/.local/state/noir/theme"
 [[ $(cat "$state") == grace ]]
 "$control" lock
 "$control" terminal
+"$control" glass
+[[ $(cat "$HOME/.local/state/noir/glass") == on ]]
+"$control" glass
+[[ $(cat "$HOME/.local/state/noir/glass") == off ]]
 "$control" menu
 echo 'grace off' > "$state"
 if STATUS=1 "$control" lock; then exit 1; fi
@@ -45,7 +49,7 @@ order=$(gpu_order "$sys" "$dev")
 [[ $(launch_session "$order" bash -c 'echo "$AQ_DRM_DEVICES $1"' _ 'two words') == "$order two words" ]]
 echo disconnected > "$sys/card10-HDMI-A-1/status"
 [[ -z $(gpu_order "$sys" "$dev") ]]
-[[ $(AQ_DRM_DEVICES=old launch_session "" bash -c 'echo "${AQ_DRM_DEVICES-auto}"') == auto ]]
+[[ $(export AQ_DRM_DEVICES=old; launch_session "" bash -c 'echo "${AQ_DRM_DEVICES-auto}"') == auto ]]
 echo connected > "$sys/card10-HDMI-A-1/status"
 unlink "$dev/card1"
 [[ -z $(gpu_order "$sys" "$dev") ]]
