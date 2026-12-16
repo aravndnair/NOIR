@@ -3,55 +3,29 @@ set -euo pipefail
 base="$HOME/NOIR/grace"
 dir="$HOME/.local/state/noir"
 state="$dir/theme"
-mode=noir
-sound=on
-if [[ -r $state ]]; then read -r mode sound < "$state" || true; fi
-
-stop_audio() {
-    systemctl --user stop noir-voice.service 2>/dev/null || true
+read_theme() {
+    mode=noir
+    # Ignore any extra fields from older state files.
+    if [[ -r $state ]]; then read -r mode _ < "$state" || true; fi
 }
+read_theme
+
 case "$1" in
 lock)
     if pidof hyprlock >/dev/null; then exit 0; fi
-    stop_audio &
-    args=()
-    if [[ $mode == grace && -r $base/lock.conf ]]; then args=(-c "$base/lock.conf"); fi
-    if [[ $mode != grace || $sound != on ]]; then exec hyprlock "${args[@]}"; fi
-    # Consume the full stream so the locker never gets SIGPIPE on a match.
-    # Ignore clean exits without an actual compositor unlock.
-    if ! hyprlock -v "${args[@]}" 2>&1 | awk '
-        /Unlocking with a SIGUSR1/ { external = 1 }
-        /Unlocked, exiting!/ { unlocked = 1 }
-        END { exit !(unlocked && !external) }
-    '; then exit 1; fi
-    [[ $mode == grace && $sound == on && $(cat "$state") == "grace on" ]] || exit 0
-    mkdir -p "$dir/voices"
-    clips=()
-    for name in margit maliketh midra malenia igon mohg; do
-        for file in "$dir/voices/$name.wav" "$base/voices/$name.wav"; do
-            if [[ -s $file ]]; then clips+=("$file"); break; fi
-        done
-    done
-    (( ${#clips[@]} )) || exit 0
-    next=$(cat "$dir/next" 2>/dev/null || echo 0)
-    [[ $next =~ ^[0-9]+$ ]] || next=0
-    systemd-run --user --collect --unit=noir-voice --property=RuntimeMaxSec=30s \
-        /usr/bin/pw-play --volume=0.55 "${clips[next % ${#clips[@]}]}"
-    echo $((next+1)) > "$dir/next"
-    ;;
-toggle|mute)
+    if [[ $mode == grace && -r $base/lock.conf ]]; then
+        exec hyprlock -c "$base/lock.conf"
+    fi
+    exec hyprlock ;;
+toggle)
     mkdir -p "$dir"
     exec 9>"$dir/control.lock"
     flock 9
-    if [[ -r $state ]]; then read -r mode sound < "$state"; fi
-    if [[ $1 == toggle ]]; then
-        if [[ $mode == grace ]]; then mode=noir; else mode=grace; fi
-    elif [[ $sound == on ]]; then sound=off; else sound=on; fi
-    echo "$mode $sound" > "$state.tmp"
+    read_theme
+    if [[ $mode == grace ]]; then mode=noir; else mode=grace; fi
+    echo "$mode" > "$state.tmp"
     mv "$state.tmp" "$state"
-    stop_audio
-    if [[ $1 == toggle ]]; then hyprctl reload; fi
-    ;;
+    hyprctl reload ;;
 terminal)
     if [[ $mode == grace ]]; then exec kitty -c "$base/kitty.conf"; fi
     exec kitty ;;

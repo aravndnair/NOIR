@@ -37,6 +37,6 @@ if [ -n "$FF_PROF" ] && [ -d "$NOIR_DIR/dotfiles/firefox" ]; then
 fi
 
 mkdir -p ~/.local/state/noir
-if [[ ! -e ~/.local/state/noir/theme ]]; then echo "noir on" > ~/.local/state/noir/theme; fi
+if [[ ! -e ~/.local/state/noir/theme ]]; then echo "noir" > ~/.local/state/noir/theme; fi
 Hyprland --verify-config
 echo "==> NOIR installed! Log out and select Hyprland."

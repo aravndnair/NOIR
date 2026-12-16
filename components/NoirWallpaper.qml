@@ -123,26 +123,5 @@ PanelWindow {
             colonExtraGap: Math.round(cellSize * 0.35)
             blockColor: Theme.ivory
         }
-        Rectangle {
-            width: 188
-            height: 36
-            border.color: Theme.ivory
-            color: toggle.containsMouse ? Theme.graphite : "transparent"
-            Text {
-                anchors.centerIn: parent
-                text: Theme.muted ? "UNLOCK  /  MUTED" : "UNLOCK  /  SOUND ON"
-                font.family: Theme.fontMono
-                font.letterSpacing: 1
-                font.pixelSize: 12
-                color: Theme.ivory
-            }
-            MouseArea {
-                id: toggle
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                hoverEnabled: true
-                onClicked: Quickshell.execDetached(["bash", Quickshell.env("HOME") + "/NOIR/grace/control", "mute"])
-            }
-        }
     }
 }

@@ -17,24 +17,14 @@ any edits to that helper first. Keep the stock Hyprland Lua entry point
 and hypridle symlink. Log out and back in. No full reinstall is needed.
 
 * Super + H toggles the saved theme. Application content keeps its normal colors.
-* Super + Alt + H or the button beneath the GRACE clock toggles unlock audio.
-  Muting stops the current clip and persists across sessions.
 * Super + Return and Super + D launch amber Kitty and Wofi. Existing windows
   retain their own palettes. Run noir-fetch in Kitty for the amber portrait of
   [Malenia by Christian Angel](https://www.artstation.com/artwork/Ea441N).
 * Super + L locks. The startup, idle and Quick Settings locks use the same hook.
-  Bare hyprlock started outside NOIR does not trigger audio.
-
-Requires pw-play (Fedora pipewire-utils), systemd user services, awk and flock.
-GRACE starts with sound enabled. One synthetic Flite demo plays per unlock.
-To replace demos put your own PCM WAV clips under ~/.local/state/noir/voices/
-named margit.wav, maliketh.wav, midra.wav, malenia.wav, igon.wav and optionally
-mohg.wav. Playback is limited to 30 seconds. No game recordings are bundled.
-If Hyprlock changes its verbose unlock message the hook stays silent.
 
 Run bash grace/test.sh for isolated logic tests. Verify in a real session
-with hyprctl configerrors, then lock, unlock, mute and repeat. If the shader
-fails, switch back with Super + H or write "noir off" to
+with hyprctl configerrors, then lock and unlock. If the shader
+fails, switch back with Super + H or write "noir" to
 ~/.local/state/noir/theme from a TTY and restart your session.
 
 ## Desktop artwork
@@ -67,7 +57,7 @@ every three seconds and keeps 20 samples. Its newest reading is on the right.
 Expand the top island and select MIDRA. Click [Midra by Anato Finnstark](https://www.artstation.com/artwork/nJYl6X)
 to show the current album cover if available. Click again to restore the portrait.
 Changing the album URL resets the portrait. The bars below use NOIR's audio
-visualizer. Opening either panel never triggers dialogue.
+visualizer.
 
 ## Portrait download warnings
 

@@ -4,6 +4,6 @@ cd "$(dirname "$0")/.."
 [[ "$PWD" -ef "$HOME/NOIR" ]] || { echo 'Run from ~/NOIR'; exit 1; }
 if [[ ${1:-} == --artwork ]]; then bash grace/artwork; fi
 mkdir -p ~/.local/state/noir ~/.local/bin
-if [[ ! -e ~/.local/state/noir/theme ]]; then echo 'noir on' > ~/.local/state/noir/theme; fi
+if [[ ! -e ~/.local/state/noir/theme ]]; then echo 'noir' > ~/.local/state/noir/theme; fi
 install -m755 dotfiles/bin/noir-fetch ~/.local/bin/noir-fetch
 echo 'Log out and back into Hyprland to load the updated shell and idle hooks.'

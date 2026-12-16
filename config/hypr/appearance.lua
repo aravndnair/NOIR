@@ -53,7 +53,7 @@ local theme = io.open(home .. "/.local/state/noir/theme", "r")
 if theme then
     local grace = theme:read("*l") or ""
     theme:close()
-    if grace:match("^grace ") then
+    if grace == "grace" or grace:match("^grace ") then
         hl.config({
             general = { col = { active_border = "rgba(ffb938ff)", inactive_border = "rgba(653712ee)" } }
         })

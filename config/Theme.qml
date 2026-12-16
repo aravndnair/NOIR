@@ -10,8 +10,7 @@ QtObject {
         onFileChanged: reload()
     }
     readonly property string selection: themeFile.text().trim()
-    readonly property bool grace: selection.startsWith("grace ")
-    readonly property bool muted: selection.endsWith(" off")
+    readonly property bool grace: selection === "grace" || selection.startsWith("grace ")
 
     readonly property color obsidian:   grace ? "#090502" : "#080808" // Primary matte surface
     readonly property color graphite:   grace ? "#241006" : "#171717" // Elevated / hover surface
