@@ -38,14 +38,15 @@ PanelWindow {
 
     Loader {
         anchors.fill: parent
+        // Keep the bright rune below the original clock on both monitors.
+        transform: Translate { y: Math.round(bigClock.y + bigClock.height + 16 - wallpaperWindow.height * 0.20) }
         active: Theme.grace
         sourceComponent: Component { GraceWallpaper {} }
     }
 
-    // 2. Middle layer: Zemon-style block clock (always visible, matte Ivory)
+    // 2. Middle layer: Shared NOIR home-screen clock
     BlockClock {
         id: bigClock
-        visible: !Theme.grace
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.horizontalCenterOffset: -Math.round(parent.width * 0.09)
         y: Math.round(parent.height * 0.10)
@@ -54,7 +55,7 @@ PanelWindow {
         cellGap: 0
         digitSpacing: 20
         colonExtraGap: 52
-        blockColor: "#B8E8E8E5"
+        blockColor: Theme.grace ? "#B8FFCA78" : "#B8E8E8E5"
     }
 
     // 2.5 Soft radial fade behind the sculpture's head/neck
@@ -79,14 +80,13 @@ PanelWindow {
     // Date positioned cleanly below the clock in the open dark space on the left
     Text {
         x: Math.round(parent.width * 0.14)
-        visible: !Theme.grace
         y: Math.round(parent.height * 0.38)
         text: Qt.formatDateTime(clock.date, "dddd // dd MMM").toUpperCase()
         font.family: Theme.fontMono
         font.weight: Font.Bold
         font.pixelSize: 13
         font.letterSpacing: 5.0
-        color: "#AAE8E8E5"
+        color: Theme.grace ? "#AAFFCA78" : "#AAE8E8E5"
         renderType: Text.NativeRendering
     }
 
@@ -101,27 +101,5 @@ PanelWindow {
         asynchronous: false
         smooth: true
         mipmap: true
-    }
-
-    Column {
-        visible: Theme.grace
-        x: parent.width * 0.09
-        y: parent.height * 0.32
-        spacing: 12
-        Text {
-            text: "G R A C E    /    " + Qt.formatDateTime(clock.date, "ddd dd MMM").toUpperCase()
-            color: Theme.ivory
-            font.family: Theme.fontMono
-            font.letterSpacing: 2
-            font.pixelSize: 13
-        }
-        BlockClock {
-            timeString: Qt.formatDateTime(clock.date, "HH:mm")
-            cellSize: Math.max(8, Math.round(wallpaperWindow.width * 0.012))
-            cellGap: 1
-            digitSpacing: Math.round(cellSize * 0.65)
-            colonExtraGap: Math.round(cellSize * 0.35)
-            blockColor: Theme.ivory
-        }
     }
 }
