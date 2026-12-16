@@ -35,6 +35,16 @@ QtObject {
             "awk '/^cpu / {print \"CPU:\" $2+$3+$4+$5+$6+$7+$8 \" \" $5+$6}' /proc/stat; " +
             "awk '/MemTotal:/ {t=$2} /MemAvailable:/ {a=$2} END {print \"RAM:\" t \" \" a}' /proc/meminfo; " +
             "awk '$1 ~ /^wl|^en|^eth/ {rx+=$2; tx+=$10} END {print \"NET:\" rx \" \" tx}' /proc/net/dev; " +
+            // Do not wake a runtime-suspended NVIDIA display adapter for telemetry.
+            "for gpu in /sys/class/drm/card[0-9]*/device; do " +
+            "  [ -r \"$gpu/vendor\" ] || continue; read -r vendor < \"$gpu/vendor\" || continue; " +
+            "  [ \"$vendor\" = 0x10de ] || continue; " +
+            "  read -r class < \"$gpu/class\" || continue; " +
+            "  case $class in 0x03*) ;; *) continue ;; esac; " +
+            "  if read -r state < \"$gpu/power/runtime_status\" && [ \"$state\" = suspended ]; then " +
+            "    echo 'GPU:0 0'; exit 0; " +
+            "  fi; " +
+            "done; " +
             "nvidia-smi --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | awk -F',' '{gsub(/ /,\"\"); print \"GPU:\" $1 \" \" $2}'"
         ]
         running: true

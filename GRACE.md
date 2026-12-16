@@ -5,7 +5,7 @@ For an existing NOIR installation in ~/NOIR, start with a clean checkout.
     cd ~/NOIR
     git fetch origin grace
     git switch grace
-    sudo dnf install ImageMagick pipewire-utils curl
+    sudo dnf install gcc ImageMagick pipewire-utils curl
     bash grace/setup --artwork
 
 The --artwork option downloads the five credited works, verifies SHA-256
@@ -23,19 +23,23 @@ and hypridle symlink. Log out and back in. No full reinstall is needed.
 * Super + L locks. The startup, idle and Quick Settings locks use the same hook.
 
 Run bash grace/test.sh for isolated logic tests. Verify in a real session
-with hyprctl configerrors, then lock and unlock. If the shader
+with hyprctl configerrors, then lock and unlock. If the wallpaper
 fails, switch back with Super + H or write "noir" to
 ~/.local/state/noir/theme from a TTY and restart your session.
 
 ## Desktop artwork
 
 [Queen Marika the Eternal, Wallpaper Abyss 1395741](https://wall.alphacoders.com/big.php?i=1395741)
-is the 1920×1080 input. The Qt shader renders a six-level Bayer pattern at
-two screen pixels per cell at scale 1. The wallpaper shader adds local
-scanlines, vignette and grain. Do not use a processed preview as the input.
-To rebuild the included Qt shader with Qt 6.8 Shader Baker run
+is the 1920×1080 input. Setup uses GCC and ImageMagick to render static
+1920×1080 and 2560×1440 wallpapers locally. The clock remains live.
+To upgrade an existing GRACE installation without downloading artwork again, run
 
-    qsb --glsl '300 es,330' -o grace/amber.frag.qsb grace/amber.frag
+    sudo dnf install gcc ImageMagick
+    bash grace/render
+    systemctl --user restart noir-shell.service
+
+The dashboard skips nvidia-smi when the NVIDIA display adapter reports
+runtime suspension. An active external display may keep it awake.
 
 Artwork redistribution rights have not been verified. Keep the artwork local
 until you have permission to publish it.
