@@ -43,12 +43,12 @@ void main() {
     level = clamp(level + grain * 0.035 * min(1.0, drive * 6.0), 0.0, 1.0);
     float glow = 0.62 * halo(uv, pixel * 1.5) + 0.31 * halo(uv, pixel * 3.5);
     float rows = 0.925 + 0.075 * cos(2.0943951 * uv.y / pixel.y);
-    // Use one gold ramp for the beam, halo and sweep. A neutral toe
-    // prevents the darkest panels from picking up a red wash.
-    vec3 gold = vec3(1.0, 0.79, 0.17);
-    vec3 phosphor = mix(vec3(0.53), gold, smoothstep(0.025, 0.19, level));
-    phosphor += vec3(0.0, 0.105, 0.24) * level * level;
-    vec3 light = phosphor * level * rows + gold * glow * (1.0 - level);
-    light += gold * (0.09 * band + 0.15 * line) * (0.12 + y);
+    // Neutral blacks, copper midtones and a soft amber beam. Keep the
+    // brightest strokes warm even on pages with full-white backgrounds.
+    vec3 amber = vec3(1.0, 0.658, 0.175);
+    vec3 phosphor = mix(vec3(0.52), amber, smoothstep(0.02, 0.18, level));
+    phosphor += vec3(0.0, 0.060, 0.116) * level * level;
+    vec3 light = phosphor * (level * (1.12 - 0.12 * level)) * rows + amber * glow * (1.0 - level);
+    light += vec3(1.0, 0.79, 0.40) * (0.09 * band + 0.15 * line) * (0.12 + y);
     fragColor = vec4(min(light, vec3(1.0)) * edge.x * edge.y, 1.0);
 }
