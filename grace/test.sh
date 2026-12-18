@@ -2,6 +2,7 @@
 set -euo pipefail
 testRoot=$(mktemp -d)
 export HOME="$testRoot"
+export XDG_DATA_HOME="$HOME/.local/share" HYPRCURSOR_THEME=Breeze HYPRCURSOR_SIZE=32
 trap 'rm -rf "$testRoot"' EXIT
 ln -s "$(cd "$(dirname "$0")/.." && pwd)" "$HOME/NOIR"
 export PATH="$HOME:$PATH"
@@ -45,7 +46,14 @@ grep -qx 'noir-crt refresh' "$HOME/hyprctl.log"
 : > "$HOME/hyprctl.log"
 "$control" glass
 [[ $(cat "$HOME/.local/state/noir/glass") == on ]]
+grep -qx 'setcursor NOIR-Amber 32' "$HOME/hyprctl.log"
+[[ -s $XDG_DATA_HOME/icons/NOIR-Amber/cursors/default ]]
+"$control" toggle
+[[ $(tail -1 "$HOME/hyprctl.log") == 'setcursor Breeze 32' ]]
+"$control" toggle
+[[ $(tail -1 "$HOME/hyprctl.log") == 'setcursor NOIR-Amber 32' ]]
 "$control" glass
+[[ $(tail -1 "$HOME/hyprctl.log") == 'setcursor Breeze 32' ]]
 [[ $(cat "$HOME/.local/state/noir/glass") == off ]]
 if grep -q '^reload$' "$HOME/hyprctl.log"; then exit 1; fi
 MOCK_CRT_LOADED=0 "$control" glass 2>/dev/null

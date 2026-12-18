@@ -52,6 +52,17 @@ Its redraw margin includes the extra samples needed for glow. Earlier
 performance tests used curvature alone. Expect additional work during
 the sweep and in fullscreen games.
 
+#### Amber pixel cursors
+
+![GRACE cursor shapes enlarged four times](docs/grace-cursors.png)
+
+Super + Shift + H also switches the compositor cursor. Python 3 generates
+static Xcursor artwork at 24, 32, 48 and 64 pixels on first use. Switching
+glass off or returning to NOIR restores the session's configured cursor
+theme and size (fallback `default`, 24). Apps drawing their own pointers
+may keep them. After updating or using raw plugin commands, run
+`bash ~/NOIR/grace/control cursor` to sync without a compositor reload.
+
 #### Rolling CRT scanline
 
 The bright band sweeps for three seconds and rests for three seconds.

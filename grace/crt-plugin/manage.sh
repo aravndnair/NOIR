@@ -325,3 +325,7 @@ case "${1:-}" in
         exit 2
         ;;
 esac
+
+case "$1" in
+    load|rebuild|unload|uninstall) bash "$script_dir/../control" cursor ;;
+esac

@@ -10,7 +10,29 @@ read_theme() {
 }
 read_theme
 
+sync_cursor() {
+    local saved="$dir/cursor.restore" theme size
+    local index="${XDG_DATA_HOME:-$HOME/.local/share}/icons/NOIR-Amber/index.theme"
+    if [[ $mode == grace && -f $dir/glass && $(<"$dir/glass") == on ]] &&
+       hyprctl plugin list 2>/dev/null | grep -q noir-crt; then
+        if [[ ! -f $index || $base/cursor.py -nt $index ]]; then
+            python3 "$base/cursor.py" || return 1
+        fi
+        if [[ ! -s $saved ]]; then
+            theme=${HYPRCURSOR_THEME:-${XCURSOR_THEME:-default}}
+            size=${HYPRCURSOR_SIZE:-${XCURSOR_SIZE:-24}}
+            printf '%s\n' "$theme" "$size" > "$saved"
+        fi
+        size=$(tail -n1 "$saved")
+        hyprctl setcursor NOIR-Amber "$size"
+    elif [[ -s $saved ]]; then
+        { read -r theme; read -r size; } < "$saved"
+        hyprctl setcursor "$theme" "$size" && rm -f "$saved"
+    fi
+}
+
 case "$1" in
+cursor) sync_cursor ;;
 lock)
     if pidof hyprlock >/dev/null; then exit 0; fi
     if [[ $mode == grace && -r $base/lock.conf ]]; then
@@ -27,6 +49,7 @@ glass)
     fi
     if hyprctl plugin list 2>/dev/null | grep -q 'noir-crt'; then
         hyprctl noir-crt toggle >/dev/null
+        sync_cursor
         exit 0
     fi
     echo "noir-crt plugin unavailable or ABI-mismatched; run: bash ~/NOIR/grace/crt-plugin/manage.sh rebuild" >&2
@@ -57,7 +80,8 @@ toggle)
                 fi
             fi
         fi
-    fi ;;
+    fi
+    sync_cursor ;;
 terminal)
     if [[ $mode == grace ]]; then exec kitty -c "$base/kitty.conf"; fi
     exec kitty ;;
