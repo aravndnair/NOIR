@@ -6,7 +6,7 @@
 
 window {
     background-color: #090502;
-    border: 1px solid #ffcc78;
+    border: 1px solid #ffb960;
 }
 
 #outer-box {
@@ -19,12 +19,12 @@ window {
     padding: 8px 10px;
     border: 1px solid #764117;
     background-color: #241006;
-    color: #ffcc78;
+    color: #ffb960;
     box-shadow: none;
 }
 
 #input:focus {
-    border: 1px solid #ffcc78;
+    border: 1px solid #ffb960;
 }
 
 #scroll {
@@ -34,12 +34,12 @@ window {
 
 #entry {
     padding: 8px 10px;
-    color: #ffcc78;
+    color: #ffb960;
     background-color: transparent;
 }
 
 #entry:selected {
-    background-color: #ffcc78;
+    background-color: #ffb960;
     color: #090502;
 }
 

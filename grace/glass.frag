@@ -35,7 +35,7 @@ void main() {
     float threshold = (float(bayer[cell.x + 4 * cell.y]) + 0.5) / 16.0;
     float y = signalAt(uv);
     // Compress dark UI panels while retaining a continuous shadow component.
-    float drive = y * mix(0.35, 1.0, smoothstep(0.0, 0.38, y));
+    float drive = y * mix(0.31, 1.0, smoothstep(0.0, 0.39, y));
     float level = mix(drive, floor(drive * 10.0 + threshold) * 0.1,
                       0.94 * smoothstep(0.0, 0.11, drive));
     // Fixed phosphor texture, independent of the rolling band and frame time.
@@ -51,11 +51,11 @@ void main() {
     float rows = 0.955 + 0.045 * cos(2.0943951 * q.y * 0.5 / pixel.y);
 
     // Smoked glass in the shadows, orange-amber cores and a softer halo.
-    vec3 glass = vec3(0.095, 0.075, 0.062) + 0.015 * grain;
-    vec3 beam = mix(vec3(1.0, 0.585, 0.135), vec3(1.0, 0.727, 0.24), level);
+    vec3 glass = vec3(0.066, 0.055, 0.045) + 0.015 * grain;
+    vec3 beam = mix(vec3(1.0, 0.505, 0.090), vec3(1.0, 0.645, 0.167), level);
     float energy = level * (1.24 - 0.14 * level);
     vec3 light = glass * (1.0 - level) + beam * energy * rows * mask;
-    light += vec3(1.0, 0.607, 0.155) * glow * (1.0 - 0.87 * level);
-    light += vec3(1.0, 0.74, 0.345) * (0.09 * band + 0.15 * line) * (0.12 + y);
+    light += vec3(1.0, 0.552, 0.112) * glow * (1.0 - 0.87 * level);
+    light += vec3(1.0, 0.665, 0.22) * (0.09 * band + 0.15 * line) * (0.12 + y);
     fragColor = vec4(min(light, vec3(1.0)) * edge.x * edge.y, 1.0);
 }

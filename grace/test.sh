@@ -38,7 +38,7 @@ state="$HOME/.local/state/noir/theme"
 "$control" lock
 "$control" toggle
 [[ $(cat "$state") == grace ]]
-grep -q '^eval .*ffb938ff' "$HOME/hyprctl.log"
+grep -q '^eval .*ff9d32ff' "$HOME/hyprctl.log"
 grep -qx 'noir-crt refresh' "$HOME/hyprctl.log"
 ! grep -qE 'reload|monitor|plugin load' "$HOME/hyprctl.log" || exit 1
 "$control" lock

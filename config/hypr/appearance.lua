@@ -59,7 +59,7 @@ if theme then
     theme:close()
     if grace == "grace" or grace:match("^grace ") then
         hl.config({
-            general = { col = { active_border = "rgba(ffb938ff)", inactive_border = "rgba(653712ee)" } }
+            general = { col = { active_border = "rgba(ff9d32ff)", inactive_border = "rgba(653712ee)" } }
         })
     end
 end

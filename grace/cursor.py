@@ -46,13 +46,22 @@ shape("nwse-resize nw-resize se-resize size_fdiag top_left_corner bottom_right_c
 shape("nesw-resize ne-resize sw-resize size_bdiag top_right_corner bottom_left_corner", (11,11),
       *[[(22-x,y) for x,y in path] for path in diag])
 
+lens = [[(6,3),(12,3),(15,6),(15,12),(12,15),(6,15),(3,12),(3,6),(6,3)],
+        [(14,14),(20,20)], [(15,14),(21,20)], [(6,9),(12,9)]]
+shape("zoom-in zoom_in", (9,9), *lens, [(9,6),(9,12)])
+shape("zoom-out zoom_out", (9,9), *lens)
+shape("help question_arrow whats_this", (2,2),
+      [(2,2),(2,14),(6,10),(12,10),(2,2)], [(3,5),(3,11),(5,9),(9,9)],
+      [(11,5),(13,3),(17,3),(20,6),(20,9),(16,13),(16,15)],
+      [(15,18),(17,18),(17,20),(15,20),(15,18)])
+
 def raster(points):
     def color(x,y):
         if (x,y) in points:
             if (x-1,y-1) not in points:
-                return 0xffffd78c
-            return 0xffff982f if y%3 else 0xffe77919
-        for r,c in ((1,0xff241105),(2,0x493c1b04)):
+                return 0xffffb957 if y%3 else 0xffff962b
+            return 0xffff881e if y%3 else 0xffdb660e
+        for r,c in ((1,0xff180d05),(2,0x493c1b04)):
             if any((x+i,y+j) in points for i in range(-r,r+1) for j in range(-r,r+1)):
                 return c
         return 0

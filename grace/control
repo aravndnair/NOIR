@@ -65,7 +65,7 @@ toggle)
     # Reloading Hyprland also reapplies the eDP/HDMI startup rules.
     active=e8e8e5ff
     inactive=343434ee
-    if [[ $mode == grace ]]; then active=ffb938ff; inactive=653712ee; fi
+    if [[ $mode == grace ]]; then active=ff9d32ff; inactive=653712ee; fi
     hyprctl eval "hl.config({general={col={active_border='rgba($active)',inactive_border='rgba($inactive)'}}})"
     if hyprctl plugin list 2>/dev/null | grep -q 'noir-crt'; then
         # The plugin reads the new theme without changing the glass preference.
