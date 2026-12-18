@@ -4,7 +4,6 @@
 #include "src/desktop/state/FocusState.hpp"
 #include "src/event/EventBus.hpp"
 #include "src/managers/eventLoop/EventLoopManager.hpp"
-#include "src/managers/fullscreen/FullscreenController.hpp"
 #include "src/output/Monitor.hpp"
 #include "src/pointer/PointerManager.hpp"
 #include "src/render/OpenGL.hpp"
@@ -39,17 +38,12 @@ namespace {
     inline SP<IPC::Socket1::SCommand>  g_ipcCmd             = nullptr;
 
     inline CHyprSignalListener         g_renderStageListener;
-    inline CHyprSignalListener         g_fsListener;
-    inline CHyprSignalListener         g_winCloseListener;
-    inline CHyprSignalListener         g_wsActiveListener;
-    inline CHyprSignalListener         g_wsSpecialListener;
     inline CHyprSignalListener         g_monAddListener;
     inline CHyprSignalListener         g_monRemListener;
     inline CHyprSignalListener         g_cfgReloadListener;
 
     inline bool                        g_enabled            = false;
     inline bool                        g_cursorCompEnabled  = true;
-    inline bool                        g_bypassedFullscreen = false;
     inline bool                        g_pendingEndActive   = false;
     inline Monitor::CMonitor*          g_pendingMonitor     = nullptr;
     inline CRegion                     g_pendingOutDamage;
@@ -111,28 +105,15 @@ namespace {
         return t == "grace" || t.starts_with("grace ");
     }
 
-    bool anyMonitorFullscreen() {
-        if (!State::monitorState() || !Fullscreen::controller())
-            return false;
-        for (const auto& m : State::monitorState()->monitors()) {
-            if (!m || !m->m_enabled)
-                continue;
-            if (Fullscreen::controller()->hasFullscreen(m, true))
-                return true;
-            if (m->m_activeSpecialWorkspace && Fullscreen::controller()->hasFullscreen(m->m_activeSpecialWorkspace, true))
-                return true;
-        }
-        return false;
-    }
-
     bool isEffectivelyActive() {
-        return g_enabled && !g_bypassedFullscreen && isGraceTheme();
+        return g_enabled && isGraceTheme();
     }
 
     double computeMargin(const Vector2D& size) {
         const double mx = std::ceil(KX * (size.x * 0.5)) + 2.0;
         const double my = std::ceil(KY * (size.y * 0.5)) + 2.0;
-        return std::max(mx, my);
+        // Include the outer bloom taps and bilinear filter footprint.
+        return std::max(mx, my) + 4.0;
     }
 
     std::string escapeLuaString(const std::string& s) {
@@ -189,8 +170,8 @@ namespace {
         if (!scanEnabled || g_appliedShader.empty() || !isEffectivelyActive()) return 0;
         const double elapsed = std::chrono::duration<double>(Clock::now() - sweepStart).count();
         if (elapsed >= 3.0) {
-            sweepStart = Clock::now() + std::chrono::seconds(9);
-            wl_event_source_timer_update(sweepTimer, 9000);
+            sweepStart = Clock::now() + std::chrono::seconds(3);
+            wl_event_source_timer_update(sweepTimer, 3000);
         } else {
             sweep = 0.98f + 1.04f * std::max(0.0, elapsed) / 3.0;
             damageStrip(sweep);
@@ -230,16 +211,15 @@ namespace {
         refreshCursorPosition();
     }
 
-    void refreshBypassAndApply() {
-        g_bypassedFullscreen = anyMonitorFullscreen();
+    void refreshShader() {
         applyDesiredShaderNow();
     }
 
     void scheduleRefresh() {
         if (g_pEventLoopManager)
-            g_pEventLoopManager->doLater([] { refreshBypassAndApply(); });
+            g_pEventLoopManager->doLater([] { refreshShader(); });
         else
-            refreshBypassAndApply();
+            refreshShader();
     }
 
     void hookOpenGLEnd(Render::GL::CHyprOpenGLImpl* thisptr, Render::CRenderContext& ctx) {
@@ -299,10 +279,10 @@ namespace {
         if (fmt == IPC::Socket1::FORMAT_JSON) {
             return std::format(
                 "{{\"enabled\":{},\"active\":{},\"grace\":{},\"fullscreenBypass\":{},\"cursorComp\":{},\"damageTracking\":{},\"marginPx\":{},\"expandedFrames\":{},\"screenShader\":\"{}\"}}",
-                g_enabled, isEffectivelyActive(), isGraceTheme(), g_bypassedFullscreen, g_cursorCompEnabled, *PDT, g_lastMarginPx, g_expandedFrames, escapeLuaString(*PSHADER));
+                g_enabled, isEffectivelyActive(), isGraceTheme(), false, g_cursorCompEnabled, *PDT, g_lastMarginPx, g_expandedFrames, escapeLuaString(*PSHADER));
         }
         return std::format("enabled={} active={} grace={} fullscreenBypass={} cursorComp={} damageTracking={} marginPx={} expandedFrames={} screenShader={}", g_enabled,
-                           isEffectivelyActive(), isGraceTheme(), g_bypassedFullscreen, g_cursorCompEnabled, *PDT, g_lastMarginPx, g_expandedFrames, *PSHADER);
+                           isEffectivelyActive(), isGraceTheme(), false, g_cursorCompEnabled, *PDT, g_lastMarginPx, g_expandedFrames, *PSHADER);
     }
 
     IPC::Socket1::SResponse handleIpc(const IPC::Socket1::SRequest& req) {
@@ -318,7 +298,7 @@ namespace {
             return buildStatus(req.format);
 
         if (cmd == "refresh") {
-            refreshBypassAndApply();
+            refreshShader();
             return "ok";
         }
         if (cmd == "scan on" || cmd == "scan off") {
@@ -333,13 +313,13 @@ namespace {
                 return "ignored: non-grace theme";
             g_enabled = true;
             writeStateAtomic(stateFilePath(), "on");
-            refreshBypassAndApply();
+            refreshShader();
             return "ok";
         }
         if (cmd == "off") {
             g_enabled = false;
             writeStateAtomic(stateFilePath(), "off");
-            refreshBypassAndApply();
+            refreshShader();
             return "ok";
         }
         if (cmd == "toggle") {
@@ -347,7 +327,7 @@ namespace {
                 return "ignored: non-grace theme";
             g_enabled = !g_enabled;
             writeStateAtomic(stateFilePath(), g_enabled ? "on" : "off");
-            refreshBypassAndApply();
+            refreshShader();
             return "ok";
         }
         if (cmd == "cursor on") {
@@ -424,10 +404,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         ++g_expandedFrames;
     });
 
-    g_fsListener        = Event::bus()->m_events.window.fullscreen.listen([](PHLWINDOW) { scheduleRefresh(); });
-    g_winCloseListener  = Event::bus()->m_events.window.close.listen([](PHLWINDOW) { scheduleRefresh(); });
-    g_wsActiveListener  = Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) { scheduleRefresh(); });
-    g_wsSpecialListener = Event::bus()->m_events.workspace.specialActive.listen([](PHLWORKSPACE, PHLMONITOR) { scheduleRefresh(); });
     g_monAddListener    = Event::bus()->m_events.monitor.added.listen([](PHLMONITOR) { scheduleRefresh(); });
     g_monRemListener    = Event::bus()->m_events.monitor.removed.listen([](PHLMONITOR) { scheduleRefresh(); });
     g_cfgReloadListener = Event::bus()->m_events.config.reloaded.listen([] {
@@ -444,7 +420,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (g_enabled)
         scheduleRefresh();
 
-    return {"noir-crt", "Dual-damage CRT curvature + KMS cursor compensation for GRACE", "NOIR", "1.1.0"};
+    return {"noir-crt", "Dual-damage CRT curvature + KMS cursor compensation for GRACE", "NOIR", "1.2.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
@@ -458,10 +434,6 @@ APICALL EXPORT void PLUGIN_EXIT() {
         HyprlandAPI::invokeHyprctlCommand("eval", "hl.config({ decoration = { screen_shader = \"\" } })");
 
     g_renderStageListener.reset();
-    g_fsListener.reset();
-    g_winCloseListener.reset();
-    g_wsActiveListener.reset();
-    g_wsSpecialListener.reset();
     g_monAddListener.reset();
     g_monRemListener.reset();
     g_cfgReloadListener.reset();

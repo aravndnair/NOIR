@@ -1,8 +1,20 @@
 -- NOIR — Monitor configuration
+-- A plugin reload can reapply startup rules while HDMI already owns 0x0.
+-- Only preserve a running single-HDMI layout. Cold starts and unplug
+-- recovery retain their original panel rules.
+local function externalOnly()
+    local active = {}
+    for _, m in ipairs(hl.get_monitors() or {}) do
+        if m.enabled ~= false then table.insert(active, m.name) end
+    end
+    return #active == 1 and active[1] == "HDMI-A-1"
+end
+local keepExternal = externalOnly()
+
 -- Internal laptop panel (HP Victus 15 eDP-1 @ 144 Hz)
 hl.monitor({
     output   = "eDP-1",
-    disabled = false,
+    disabled = keepExternal,
     mode     = "1920x1080@144",
     position = "0x0",
     scale    = 1,
@@ -13,7 +25,7 @@ hl.monitor({
     output   = "desc:AOC Q27G4 1O0R8HA004290",
     disabled = false,
     mode     = "2560x1440@144",
-    position = "1920x0",
+    position = keepExternal and "0x0" or "1920x0",
     scale    = 1,
 })
 

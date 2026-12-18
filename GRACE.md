@@ -16,7 +16,7 @@ Setup initializes the theme and replaces ~/.local/bin/noir-fetch. Back up
 any edits to that helper first. Keep the stock Hyprland Lua entry point
 and hypridle symlink. Log out and back in. No full reinstall is needed.
 
-* Super + H toggles the saved theme. Application content keeps its normal colors.
+* Super + H toggles the saved theme. The live CRT switch below controls application colors.
 * Super + Return and Super + D launch amber Kitty and Wofi. Existing windows
   retain their own palettes. Run noir-fetch in Kitty for the amber portrait of
   [Malenia by Christian Angel](https://www.artstation.com/artwork/Ea441N).
@@ -33,30 +33,31 @@ In GRACE, Super + D places [Margit, the Fell Omen](https://eldenring.wiki.fextra
 to the left of Wofi. If the verified portrait is unavailable, search still opens
 at its original width. Run `bash grace/artwork --launcher` to fetch the portrait and rebuild
 the wallpapers. The renderer bakes lens distortion and curved scanlines into
-the artwork, leaving launcher text, videos and games undistorted.
+the artwork. The optional live filter applies separately to the entire desktop.
 
-### Live CRT curvature (`noir_crt` Hyprland plugin)
+### Live amber CRT (plugin 1.2)
 
-While in GRACE, press **Super + Shift + H** to toggle live whole-screen CRT barrel curvature without triggering a `hyprctl reload`. It starts off and persists the saved setting in `~/.local/state/noir/glass`.
+In GRACE, **Super + Shift + H** switches curvature, amber phosphor glow,
+ordered dithering, fine scanlines and the tracking sweep together. The
+filter includes Firefox, Spotify, fullscreen YouTube and games. Press again
+for the original app colors and geometry. The underlying GRACE artwork
+and theme stay in place. NOIR suspends the filter and remembers the setting.
 
-- **Base barrel curvature**: [grace/glass.frag](grace/glass.frag) applies subtle curvature (`vec2(0.025, 0.032)`) with `fwidth` boundary anti-aliasing, preserving center sharpness, natural application/video colors, no vignette, no rounded corner masks, and no global tint.
-- **Custom Hyprland C++ plugin (`noir_crt`)**: [grace/crt-plugin/noir_crt.cpp](grace/crt-plugin/noir_crt.cpp) preserves `debug:damage_tracking = 2` (expanding render damage and `finalDamage` margins to eliminate black-line artifacts without disabling damage tracking), applies inverse-warp KMS hardware cursor compensation (`hardwareCursorsInUse = true`), and automatically bypasses the shader whenever any visible or special workspace enters fullscreen, restoring cleanly on exit.
-- **Theme preference preservation**: Toggling between NOIR and GRACE with **Super + H** disables curvature while in NOIR without overwriting `~/.local/state/noir/glass`, restoring your saved preference when returning to GRACE.
+The plugin keeps hardware cursor compensation and damage tracking at 2.
+Its redraw margin includes the extra samples needed for glow. Earlier
+performance tests used curvature alone. Expect additional work during
+the sweep and in fullscreen games.
 
 #### Rolling CRT scanline
 
-Version 1.1 adds a narrow tracking band with a small horizontal shift. It
-crosses the screen in three seconds, then rests for nine. The plugin requests
-redraws for the old and new bands during each sweep. Earlier idle benchmarks
-used curvature alone. Expect extra rendering during motion.
+The bright band sweeps for three seconds and rests for three seconds.
+`hyprctl noir-crt scan off` pauses just the moving band.
+`hyprctl noir-crt scan on` resumes it. This preference persists.
 
-After updating from 1.0, save your work and run
+After updating, save your work and run
 `bash ~/NOIR/grace/crt-plugin/manage.sh rebuild` in your Hyprland session.
-Loading the plugin can reload monitor rules once. Check your layout afterward.
-With curvature enabled, use `hyprctl noir-crt scan off` for static glass or
-`hyprctl noir-crt scan on` to resume the sweep. The preference persists.
-The band shifts all channels together and changes brightness locally.
-Fullscreen bypass suspends both effects.
+Loading the plugin can reload monitor rules once. Check the active layout
+with `noir-display status` and look for `"layoutValid": true`.
 
 **Super + H** updates the theme, borders and plugin state live. It does
 not reload monitor rules, enable the laptop panel or call the display helper.

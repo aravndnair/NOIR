@@ -71,7 +71,7 @@ To fall back immediately without uninstalling, select regular **Hyprland** at lo
 
 ### 2. GRACE Live CRT Plugin (`noir_crt`) vs Native Screen Shader
 
-Native `decoration:screen_shader` with geometric barrel distortion creates horizontal/vertical black lines under `debug:damage_tracking = 2` because Hyprland clears pixels outside the scissor/damage box before the post-pass. `grace/crt-plugin/noir_crt.cpp` hooks `CHyprOpenGLImpl::end` and expands `damage` / `finalDamage` margins (`34 px` at `2560 × 1440`) while keeping `damage_tracking = 2` enabled, compensating KMS hardware cursor coordinates (`CPointerManager::getCursorPosForMonitor`), and bypassing fullscreen apps automatically.
+Native `decoration:screen_shader` with geometric barrel distortion creates horizontal/vertical black lines under `debug:damage_tracking = 2` because Hyprland clears pixels outside the scissor/damage box before the post-pass. `grace/crt-plugin/noir_crt.cpp` hooks `CHyprOpenGLImpl::end` and expands `damage` / `finalDamage` margins (`38 px` in 1.2 at `2560 × 1440`) while keeping `damage_tracking = 2` enabled, compensating KMS hardware cursor coordinates (`CPointerManager::getCursorPosForMonitor`), and applying the filter to fullscreen apps while enabled.
 
 | Curvature Configuration (NVIDIA-first, `2560×1440 @ 144 Hz`, HW Cursor) | Idle GPU | 125 Hz Mouse GPU | Power (125 Hz) | P-State | Hyprland CPU | Hyprland VRAM |
 | --- | ---: | ---: | ---: | --- | ---: | ---: |
@@ -80,7 +80,7 @@ Native `decoration:screen_shader` with geometric barrel distortion creates horiz
 | **`noir_crt.so` + `damage_tracking = 2` (permanent)** | **0%** | **9%** | **6.14–6.49 W** | **`P8`** | 20.6% | 111 MB (+16 MB) |
 
 **CPU, VRAM & ABI Compatibility Tradeoffs:**
-- Enabling `noir_crt.so` allocates Hyprland's offscreen screen-shader framebuffer (**+16 MB VRAM**, `95 → 111 MB`) and adds ~`2–3%` Hyprland CPU overhead during active 125 Hz mouse motion while keeping the GPU in `P8` (`210/375 MHz`) and idle utilization at `0%`.
+- In the original curvature-only benchmark, enabling `noir_crt.so` allocated Hyprland's offscreen screen-shader framebuffer (**+16 MB VRAM**, `95 → 111 MB`) and added ~`2–3%` Hyprland CPU overhead during active 125 Hz mouse motion while keeping the GPU in `P8` (`210/375 MHz`) and idle utilization at `0%`.
 - The plugin validates exact Hyprland ABI compatibility (`abiHash` / `__hyprland_api_get_hash()`) in both `grace/crt-plugin/manage.sh` and `PLUGIN_INIT`. After Hyprland upgrades, startup falls back safely to flat rendering until you run `bash ~/NOIR/grace/crt-plugin/manage.sh rebuild` (use `install` / `unload` / `uninstall` / `status` to manage).
 
 ### 3. GRACE Margit Launcher, Artwork & Physical HDMI Recovery
@@ -95,9 +95,9 @@ The shared NOIR and GRACE system panel updates resource rows in place and skips 
 ### GRACE display controls
 
 **Super + H** switches themes without reapplying the monitor layout.
-**Super + Shift + H** toggles curvature in GRACE. The [rolling scanline](GRACE.md#rolling-crt-scanline)
-requires plugin 1.1. Use `hyprctl noir-crt scan off` to keep curvature alone.
-The earlier performance figures exclude the animated band.
+**Super + Shift + H** toggles the [amber CRT filter](GRACE.md#rolling-crt-scanline)
+in GRACE, including fullscreen video and games. Rebuild the plugin for version
+1.2. Earlier performance figures exclude glow, dithering and the moving band.
 
 ## Roadmap
 
