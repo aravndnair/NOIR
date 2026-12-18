@@ -188,7 +188,7 @@ cmd_build() {
     fi
 
     local -a cxxflags=(
-        -std=c++23 -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
+        -std=c++23 -fno-access-control -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
         "-I$hl_root" "-I$hl_root/src"
     )
     if [[ -d $gen_dir ]]; then
@@ -215,7 +215,7 @@ cmd_build() {
 
     local tmp_so="$out_so.tmp"
     log "Building noir_crt.so for $nvr ($abi)..."
-    g++ "${cxxflags[@]}" "$source_cpp" -o "$tmp_so" || return 1
+    g++ "${cxxflags[@]}" "$source_cpp" -lGLESv2 -lwayland-server -o "$tmp_so" || return 1
     mv "$tmp_so" "$out_so" || return 1
     printf '%s\n' "$abi" > "$out_abi"
     printf '%s\n' "$out_so"
@@ -264,12 +264,17 @@ cmd_unload() {
 }
 
 cmd_rebuild() {
-    local was_loaded=0
+    # Compile before unloading the running renderer. Its off command saves
+    # "off", so preserve the user's preference across the handoff.
+    cmd_build 1 >/dev/null || return 1
+    local was_loaded=0 saved=off
+    if [[ -r $state_file ]]; then saved=$(<"$state_file"); fi
     if is_loaded; then
         was_loaded=1
         cmd_unload
+        if [[ $saved == on ]]; then printf 'on\n' > "$state_file"; fi
     fi
-    cmd_install 1
+    cmd_install 0
     if [[ $was_loaded -eq 1 ]]; then
         cmd_load
     fi

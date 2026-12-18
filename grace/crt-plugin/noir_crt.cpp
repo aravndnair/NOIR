@@ -12,6 +12,8 @@
 #include "src/state/MonitorState.hpp"
 
 #include <dlfcn.h>
+#include <wayland-server-core.h>
+#include <chrono>
 
 #include <algorithm>
 #include <cmath>
@@ -158,6 +160,57 @@ namespace {
             Pointer::mgr()->warpTo(Pointer::mgr()->untransformedPosition());
     }
 
+    // Hyprland freezes the standard time uniform with damage tracking.
+    // Drive only the old and new strips at 30 Hz, sleeping between passes.
+    using Clock = std::chrono::steady_clock;
+    inline wl_event_source* sweepTimer = nullptr;
+    inline Clock::time_point sweepStart;
+    inline float sweep = 0;
+    inline bool scanEnabled = true;
+
+    void damageStrip(float phase) {
+        if (!phase || !g_pHyprRenderer || !State::monitorState()) return;
+        for (const auto& m : State::monitorState()->monitors()) {
+            if (!m || !m->m_enabled) continue;
+            const auto pos = m->m_position;
+            const auto size = m->m_size;
+            const double y = pos.y + (phase - 1.0) * size.y;
+            const double pad = std::ceil(size.y * 0.016) + 2;
+            const double top = std::max(pos.y, y - pad);
+            const double bottom = std::min(pos.y + size.y, y + pad);
+            if (top < bottom)
+                g_pHyprRenderer->damageBox(CBox{pos.x, top, size.x, bottom - top});
+        }
+    }
+
+    int tickSweep(void*) {
+        damageStrip(sweep);
+        sweep = 0;
+        if (!scanEnabled || g_appliedShader.empty() || !isEffectivelyActive()) return 0;
+        const double elapsed = std::chrono::duration<double>(Clock::now() - sweepStart).count();
+        if (elapsed >= 3.0) {
+            sweepStart = Clock::now() + std::chrono::seconds(9);
+            wl_event_source_timer_update(sweepTimer, 9000);
+        } else {
+            sweep = 0.98f + 1.04f * std::max(0.0, elapsed) / 3.0;
+            damageStrip(sweep);
+            wl_event_source_timer_update(sweepTimer, 33);
+        }
+        return 0;
+    }
+
+    void resetSweep() {
+        if (sweepTimer) {
+            wl_event_source_remove(sweepTimer);
+            sweepTimer = nullptr;
+        }
+        sweep = 0;
+        if (!scanEnabled || g_appliedShader.empty() || !g_pCompositor) return;
+        sweepTimer = wl_event_loop_add_timer(g_pCompositor->m_wlEventLoop, tickSweep, nullptr);
+        sweepStart = Clock::now();
+        if (sweepTimer) wl_event_source_timer_update(sweepTimer, 1);
+    }
+
     void applyDesiredShaderNow() {
         const bool  active = isEffectivelyActive();
         std::string target;
@@ -171,6 +224,7 @@ namespace {
             return;
 
         g_appliedShader = target;
+        resetSweep();
         HyprlandAPI::invokeHyprctlCommand("eval", std::format("hl.config({{ decoration = {{ screen_shader = \"{}\" }} }})", escapeLuaString(target)));
         damageAllMonitors();
         refreshCursorPosition();
@@ -193,6 +247,21 @@ namespace {
             g_pendingEndActive = false;
             if (ctx.m_mode == Render::RENDER_MODE_NORMAL && ctx.m_gl.offloadedFramebuffer)
                 ctx.m_data.finalDamage = g_pendingOutDamage;
+            // The screen shader is private in 0.57.2. Restore the GL binding
+            // before returning to the compositor's cached program state.
+            if (thisptr->m_finalScreenShader) {
+                const GLuint program = thisptr->m_finalScreenShader->program();
+                if (program) {
+                    const GLint loc = glGetUniformLocation(program, "noirSweep");
+                    if (loc >= 0) {
+                        GLint prior = 0;
+                        glGetIntegerv(GL_CURRENT_PROGRAM, &prior);
+                        glUseProgram(program);
+                        glUniform1f(loc, sweep);
+                        glUseProgram(prior);
+                    }
+                }
+            }
         }
         reinterpret_cast<FnOpenGLEndT>(g_endHook->m_original)(thisptr, ctx);
     }
@@ -248,6 +317,17 @@ namespace {
         if (cmd.empty() || cmd == "status")
             return buildStatus(req.format);
 
+        if (cmd == "refresh") {
+            refreshBypassAndApply();
+            return "ok";
+        }
+        if (cmd == "scan on" || cmd == "scan off") {
+            scanEnabled = cmd == "scan on";
+            writeStateAtomic(stateFilePath() + ".scan", scanEnabled ? "on" : "off");
+            resetSweep();
+            damageAllMonitors();
+            return "ok";
+        }
         if (cmd == "on") {
             if (!isGraceTheme())
                 return "ignored: non-grace theme";
@@ -280,7 +360,7 @@ namespace {
             refreshCursorPosition();
             return "ok";
         }
-        return "unknown subcommand (expected: status|on|off|toggle|cursor on|cursor off)";
+        return "unknown subcommand (expected: refresh|scan on|scan off|status|on|off|toggle|cursor on|cursor off)";
     }
 }
 
@@ -353,16 +433,18 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     g_cfgReloadListener = Event::bus()->m_events.config.reloaded.listen([] {
         g_enabled = (readFirstLine(stateFilePath()) == "on");
         g_appliedShader.clear();
+        resetSweep();
         scheduleRefresh();
     });
 
+    scanEnabled = readFirstLine(stateFilePath() + ".scan") != "off";
     g_ipcCmd = HyprlandAPI::registerHyprCtlCommand(PHANDLE, {.name = "noir-crt", .match = IPC::Socket1::COMMAND_MATCH_PREFIX, .handler = handleIpc});
 
     g_enabled = (readFirstLine(stateFilePath()) == "on");
     if (g_enabled)
         scheduleRefresh();
 
-    return {"noir-crt", "Dual-damage CRT curvature + KMS cursor compensation for GRACE", "NOIR", "1.0.0"};
+    return {"noir-crt", "Dual-damage CRT curvature + KMS cursor compensation for GRACE", "NOIR", "1.1.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
@@ -370,6 +452,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     const bool hadShader = !g_appliedShader.empty();
     g_enabled = false;
     g_appliedShader.clear();
+    resetSweep();
 
     if (hadShader)
         HyprlandAPI::invokeHyprctlCommand("eval", "hl.config({ decoration = { screen_shader = \"\" } })");

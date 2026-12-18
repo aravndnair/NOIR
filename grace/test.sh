@@ -20,6 +20,7 @@ hyprctl)
         else
             echo "no plugins loaded"
         fi ;;
+    "noir-crt refresh") echo ok ;;
     "noir-crt toggle")
         state="$HOME/.local/state/noir/glass"
         mkdir -p "$(dirname "$state")"
@@ -36,6 +37,9 @@ state="$HOME/.local/state/noir/theme"
 "$control" lock
 "$control" toggle
 [[ $(cat "$state") == grace ]]
+grep -q '^eval .*ffb938ff' "$HOME/hyprctl.log"
+grep -qx 'noir-crt refresh' "$HOME/hyprctl.log"
+! grep -qE 'reload|monitor|plugin load' "$HOME/hyprctl.log" || exit 1
 "$control" lock
 "$control" terminal
 : > "$HOME/hyprctl.log"
@@ -51,6 +55,9 @@ echo 'grace off' > "$state"
 if STATUS=1 "$control" lock; then exit 1; fi
 "$control" toggle
 [[ $(cat "$state") == noir ]]
+grep -q '^eval .*e8e8e5ff' "$HOME/hyprctl.log"
+grep -qx 'noir-crt refresh' "$HOME/hyprctl.log"
+if grep -qE 'reload|monitor|plugin load' "$HOME/hyprctl.log"; then exit 1; fi
 "$control" lock
 printf '\n-c %s\n-c %s\n\n' "$HOME/NOIR/grace/lock.conf" "$HOME/NOIR/grace/lock.conf" | diff - "$HOME/locks"
 echo 'Theme and lock checks passed'

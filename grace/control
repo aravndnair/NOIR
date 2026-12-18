@@ -39,7 +39,25 @@ toggle)
     if [[ $mode == grace ]]; then mode=noir; else mode=grace; fi
     echo "$mode" > "$state.tmp"
     mv "$state.tmp" "$state"
-    hyprctl reload ;;
+    # Reloading Hyprland also reapplies the eDP/HDMI startup rules.
+    active=e8e8e5ff
+    inactive=343434ee
+    if [[ $mode == grace ]]; then active=ffb938ff; inactive=653712ee; fi
+    hyprctl eval "hl.config({general={col={active_border='rgba($active)',inactive_border='rgba($inactive)'}}})"
+    if hyprctl plugin list 2>/dev/null | grep -q 'noir-crt'; then
+        # The plugin reads the new theme without changing the glass preference.
+        if [[ $(hyprctl noir-crt refresh) != ok ]]; then
+            # Compatibility with v1 until the plugin is rebuilt.
+            if [[ -f $dir/glass && $(<"$dir/glass") == on ]]; then
+                if [[ $mode == noir ]]; then
+                    hyprctl noir-crt off
+                    echo on > "$dir/glass"
+                else
+                    hyprctl noir-crt on
+                fi
+            fi
+        fi
+    fi ;;
 terminal)
     if [[ $mode == grace ]]; then exec kitty -c "$base/kitty.conf"; fi
     exec kitty ;;

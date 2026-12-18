@@ -92,11 +92,17 @@ Native `decoration:screen_shader` with geometric barrel distortion creates horiz
 
 The shared NOIR and GRACE system panel updates resource rows in place and skips bar animations on refresh. Earlier 3-second idle telemetry spikes dropped from 51% peak (18.1% mean) to **0%** across 20 consecutive `nvidia-smi --loop=1` samples (~4.5 W idle).
 
+### GRACE display controls
+
+**Super + H** switches themes without reapplying the monitor layout.
+**Super + Shift + H** toggles curvature in GRACE. The [rolling scanline](GRACE.md#rolling-crt-scanline)
+requires plugin 1.1. Use `hyprctl noir-crt scan off` to keep curvature alone.
+The earlier performance figures exclude the animated band.
+
 ## Roadmap
 
 - **Stage 5 — Responsive Scaling**: Proportional scaling above the `1920x1080` laptop visual reference (`NoirWallpaper` / `BlockClock` and display-size safeguards) with zero change to `1080p` appearance.
 - **Display Mode Management (Remaining UI Controls)**: Core `Extend`, `External only`, and `Laptop only` switching via `noir-display`, Quick Settings `Displays`, independent timed rollback, and automatic HDMI-unplug recovery are implemented; resolution/refresh-rate selection and persistent per-monitor preferences remain planned.
-- **Animated CRT Distortion Lines**: Optional animated horizontal CRT scan/distortion wave effect for GRACE (planned, not yet implemented).
 
 ---
 

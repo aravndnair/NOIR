@@ -39,9 +39,28 @@ the artwork, leaving launcher text, videos and games undistorted.
 
 While in GRACE, press **Super + Shift + H** to toggle live whole-screen CRT barrel curvature without triggering a `hyprctl reload`. It starts off and persists the saved setting in `~/.local/state/noir/glass`.
 
-- **Pure geometric barrel curvature**: [grace/glass.frag](grace/glass.frag) applies subtle curvature (`vec2(0.025, 0.032)`) with `fwidth` boundary anti-aliasing, preserving center sharpness, natural application/video colors, no vignette, no rounded corner masks, and no global tint.
+- **Base barrel curvature**: [grace/glass.frag](grace/glass.frag) applies subtle curvature (`vec2(0.025, 0.032)`) with `fwidth` boundary anti-aliasing, preserving center sharpness, natural application/video colors, no vignette, no rounded corner masks, and no global tint.
 - **Custom Hyprland C++ plugin (`noir_crt`)**: [grace/crt-plugin/noir_crt.cpp](grace/crt-plugin/noir_crt.cpp) preserves `debug:damage_tracking = 2` (expanding render damage and `finalDamage` margins to eliminate black-line artifacts without disabling damage tracking), applies inverse-warp KMS hardware cursor compensation (`hardwareCursorsInUse = true`), and automatically bypasses the shader whenever any visible or special workspace enters fullscreen, restoring cleanly on exit.
 - **Theme preference preservation**: Toggling between NOIR and GRACE with **Super + H** disables curvature while in NOIR without overwriting `~/.local/state/noir/glass`, restoring your saved preference when returning to GRACE.
+
+#### Rolling CRT scanline
+
+Version 1.1 adds a narrow tracking band with a small horizontal shift. It
+crosses the screen in three seconds, then rests for nine. The plugin requests
+redraws for the old and new bands during each sweep. Earlier idle benchmarks
+used curvature alone. Expect extra rendering during motion.
+
+After updating from 1.0, save your work and run
+`bash ~/NOIR/grace/crt-plugin/manage.sh rebuild` in your Hyprland session.
+Loading the plugin can reload monitor rules once. Check your layout afterward.
+With curvature enabled, use `hyprctl noir-crt scan off` for static glass or
+`hyprctl noir-crt scan on` to resume the sweep. The preference persists.
+The band shifts all channels together and changes brightness locally.
+Fullscreen bypass suspends both effects.
+
+**Super + H** updates the theme, borders and plugin state live. It does
+not reload monitor rules, enable the laptop panel or call the display helper.
+Manual display controls and HDMI disconnect recovery remain independent.
 
 Install, load, rebuild, or remove the plugin with [grace/crt-plugin/manage.sh](grace/crt-plugin/manage.sh):
 
@@ -126,7 +145,3 @@ In [config/hypr/appearance.lua](config/hypr/appearance.lua):
 On RTX 3050 Mobile + 2560 × 1440 @ 144 Hz (`HDMI-A-1`), switching from AMD-primary (38–42% SM during 125 Hz mouse movement) to NVIDIA-first with hardware cursors drops 125 Hz mouse movement utilization to **7% SM** (4.53–4.61 W, NVIDIA `P8`), and to **9% SM** (6.14–6.49 W, `P8`) with live `noir_crt` CRT curvature enabled under `damage_tracking = 2`. Physical HDMI unplug recovery from External-only mode was verified under NVIDIA-first + `noir_crt` (`eDP-1` recovers natively via compositor hotplug before the 120s rollback deadline, and HDMI reconnect restores 2560 × 1440 @ 144 Hz cleanly).
 
 Check the active order with `bash grace/gpu-session status`. Choose regular Hyprland at SDDM to revert immediately, or run `bash grace/gpu-session remove` to uninstall the session entry.
-
-## GRACE Roadmap
-
-- **Animated CRT distortion lines**: Subtle horizontal CRT scan/distortion wave pass planned as a future enhancement (not yet implemented).
