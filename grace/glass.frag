@@ -42,13 +42,20 @@ void main() {
     float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584)))) - 0.5;
     level = clamp(level + grain * 0.035 * min(1.0, drive * 6.0), 0.0, 1.0);
     float glow = 0.62 * halo(uv, pixel * 1.5) + 0.31 * halo(uv, pixel * 3.5);
-    float rows = 0.925 + 0.075 * cos(2.0943951 * uv.y / pixel.y);
-    // Neutral blacks, copper midtones and a soft amber beam. Keep the
-    // brightest strokes warm even on pages with full-white backgrounds.
-    vec3 amber = vec3(1.0, 0.658, 0.175);
-    vec3 phosphor = mix(vec3(0.52), amber, smoothstep(0.02, 0.18, level));
-    phosphor += vec3(0.0, 0.060, 0.116) * level * level;
-    vec3 light = phosphor * (level * (1.12 - 0.12 * level)) * rows + amber * glow * (1.0 - level);
+    // Stagger the phosphor dots on alternating rows. Anchor them to
+    // the glass so scrolling and the tracking band leave the mask still.
+    vec2 grid = gl_FragCoord.xy;
+    grid.x += 1.5 * mod(floor(grid.y / 3.0), 2.0);
+    vec2 dotPos = fract(grid / 3.0) - 0.5;
+    float mask = 1.0 - 0.31 * smoothstep(0.025, 0.30, dot(dotPos, dotPos));
+    float rows = 0.955 + 0.045 * cos(2.0943951 * q.y * 0.5 / pixel.y);
+
+    // Smoked glass in the shadows, honey-gold cores and a softer halo.
+    vec3 glass = vec3(0.125, 0.099, 0.082) + 0.015 * grain;
+    vec3 beam = mix(vec3(1.0, 0.625, 0.16), vec3(1.0, 0.79, 0.29), level);
+    float energy = level * (1.24 - 0.14 * level);
+    vec3 light = glass * (1.0 - level) + beam * energy * rows * mask;
+    light += vec3(1.0, 0.65, 0.19) * glow * (1.0 - 0.87 * level);
     light += vec3(1.0, 0.79, 0.40) * (0.09 * band + 0.15 * line) * (0.12 + y);
     fragColor = vec4(min(light, vec3(1.0)) * edge.x * edge.y, 1.0);
 }

@@ -37,6 +37,10 @@ the artwork. The optional live filter applies separately to the entire desktop.
 
 ### Live amber CRT (plugin 1.2)
 
+![Amber phosphor shader applied to a GRACE test chart](docs/grace-phosphor.png)
+
+Software-rendered test chart showing the staggered phosphor dots and warm glass background. View at native size to inspect the texture.
+
 In GRACE, **Super + Shift + H** switches curvature, amber phosphor glow,
 ordered dithering, fine scanlines and the tracking sweep together. The
 filter includes Firefox, Spotify, fullscreen YouTube and games. Press again
