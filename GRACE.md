@@ -39,7 +39,12 @@ the artwork. The optional live filter applies separately to the entire desktop.
 
 ![Amber phosphor shader applied to a GRACE test chart](docs/grace-phosphor.png)
 
-Software-rendered test chart showing the staggered phosphor dots and warm glass background. View at native size to inspect the texture.
+Earlier software-rendered test chart showing the staggered phosphor dots and warm glass background. View at native size to inspect the texture.
+
+The experimental v1.4 amber preset in `grace/glass.frag` uses neutral blacks,
+golden character cores and two orange glow radii. The curved raster repeats
+every 3.5 pixels at screen centre. Its troughs brighten as the beam gets
+stronger. The v1.3 plugin still handles sweep timing, damage and the cursor.
 
 In GRACE, **Super + Shift + H** switches curvature, amber phosphor glow,
 ordered dithering, fine scanlines and the tracking sweep together. The
@@ -65,7 +70,8 @@ may keep them. After updating or using raw plugin commands, run
 
 #### Rolling CRT scanline
 
-The bright band sweeps for three seconds and rests for three seconds.
+A soft amber band rolls for 2.5 seconds and rests for 2.5 seconds.
+Use `hyprctl noir-crt stats` for cumulative scene and output damage in pixels.
 `hyprctl noir-crt scan off` pauses just the moving band.
 `hyprctl noir-crt scan on` resumes it. This preference persists.
 

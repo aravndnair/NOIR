@@ -142,7 +142,7 @@ namespace {
     }
 
     // Hyprland freezes the standard time uniform with damage tracking.
-    // Drive only the old and new strips at 30 Hz, sleeping between passes.
+    // Drive only the previous and current strips. Sleep through the quiet half-cycle.
     using Clock = std::chrono::steady_clock;
     inline wl_event_source* sweepTimer = nullptr;
     inline Clock::time_point sweepStart;
@@ -156,7 +156,7 @@ namespace {
             const auto pos = m->m_position;
             const auto size = m->m_size;
             const double y = pos.y + (phase - 1.0) * size.y;
-            const double pad = std::ceil(size.y * 0.016) + 2;
+            const double pad = std::ceil(size.y * 0.019) + 2;
             const double top = std::max(pos.y, y - pad);
             const double bottom = std::min(pos.y + size.y, y + pad);
             if (top < bottom)
@@ -168,14 +168,15 @@ namespace {
         damageStrip(sweep);
         sweep = 0;
         if (!scanEnabled || g_appliedShader.empty() || !isEffectivelyActive()) return 0;
-        const double elapsed = std::chrono::duration<double>(Clock::now() - sweepStart).count();
-        if (elapsed >= 3.0) {
-            sweepStart = Clock::now() + std::chrono::seconds(3);
-            wl_event_source_timer_update(sweepTimer, 3000);
+        // Anchor to monotonic time so delayed frames never accumulate drift.
+        constexpr double period = 5.0, travel = 2.5;
+        const double elapsed = std::fmod(std::chrono::duration<double>(Clock::now() - sweepStart).count(), period);
+        if (elapsed >= travel) {
+            wl_event_source_timer_update(sweepTimer, static_cast<int>(std::ceil((period - elapsed) * 1000)));
         } else {
-            sweep = 0.98f + 1.04f * std::max(0.0, elapsed) / 3.0;
+            sweep = 0.98f + 1.04f * elapsed / travel;
             damageStrip(sweep);
-            wl_event_source_timer_update(sweepTimer, 33);
+            wl_event_source_timer_update(sweepTimer, 42);
         }
         return 0;
     }
@@ -185,6 +186,7 @@ namespace {
             wl_event_source_remove(sweepTimer);
             sweepTimer = nullptr;
         }
+        damageStrip(sweep);
         sweep = 0;
         if (!scanEnabled || g_appliedShader.empty() || !g_pCompositor) return;
         sweepTimer = wl_event_loop_add_timer(g_pCompositor->m_wlEventLoop, tickSweep, nullptr);
@@ -273,6 +275,36 @@ namespace {
         };
     }
 
+    // For a full-width strip, source y relative to the centre is
+    // output y times [1, 1 + KY]. Include the 3.5 px halo and filtering.
+    // Keep the output strip itself for the moving uniform, even when no
+    // source pixels changed. Use the original margins for other rectangles.
+    CRegion stripDamage(const CRegion& dirty, const Vector2D& size, double margin, bool source) {
+        CRegion result;
+        const double mid = size.y * 0.5;
+        for (const auto& r : dirty.getRects()) {
+            if (r.x1 > 0 || r.x2 < size.x) {
+                result.add(r.x1 - margin, r.y1 - margin, r.x2 - r.x1 + 2 * margin, r.y2 - r.y1 + 2 * margin);
+                continue;
+            }
+            const double factor = source ? 1 + KY : 1 / (1 + KY);
+            auto map = [&](double y) { return mid + (y - mid) * factor; };
+            const int top = std::floor(std::min<double>(r.y1, map(r.y1)) - 5);
+            const int bottom = std::ceil(std::max<double>(r.y2, map(r.y2)) + 5);
+            result.add(0, top, size.x, bottom - top);
+        }
+        result.intersect(CBox{{}, size});
+        return result;
+    }
+
+    uint64_t scenePixels = 0, outputPixels = 0, totalPixels = 0, fullFrames = 0;
+    uint64_t pixels(const CRegion& region) {
+        uint64_t count = 0;
+        for (const auto& r : region.getRects())
+            count += uint64_t(r.x2 - r.x1) * (r.y2 - r.y1);
+        return count;
+    }
+
     std::string buildStatus(IPC::Socket1::eOutputFormat fmt) {
         static auto PSHADER = CConfigValue<std::string>("decoration:screen_shader");
         static auto PDT     = CConfigValue<Config::INTEGER>("debug:damage_tracking");
@@ -297,6 +329,9 @@ namespace {
         if (cmd.empty() || cmd == "status")
             return buildStatus(req.format);
 
+        if (cmd == "stats")
+            return std::format("frames={} scene={} output={} total={} full={} sweep={} phase={}", g_expandedFrames,
+                               scenePixels, outputPixels, totalPixels, fullFrames, scanEnabled, sweep);
         if (cmd == "refresh") {
             refreshShader();
             return "ok";
@@ -305,7 +340,6 @@ namespace {
             scanEnabled = cmd == "scan on";
             writeStateAtomic(stateFilePath() + ".scan", scanEnabled ? "on" : "off");
             resetSweep();
-            damageAllMonitors();
             return "ok";
         }
         if (cmd == "on") {
@@ -340,7 +374,7 @@ namespace {
             refreshCursorPosition();
             return "ok";
         }
-        return "unknown subcommand (expected: refresh|scan on|scan off|status|on|off|toggle|cursor on|cursor off)";
+        return "unknown subcommand (expected: refresh|stats|scan on|scan off|status|on|off|toggle|cursor on|cursor off)";
     }
 }
 
@@ -394,8 +428,18 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         const double margin  = computeMargin(ev.monitor->m_transformedSize);
         g_lastMarginPx       = margin;
         const CBox   bounds  = {{}, ev.monitor->m_transformedSize};
-        CRegion      outDmg  = ctx.m_data.damage.copy().expand(margin).intersect(bounds);
-        CRegion      scnDmg  = outDmg.copy().expand(margin).intersect(bounds);
+        const auto& size = ev.monitor->m_transformedSize;
+        const bool strips = scanEnabled && ev.monitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL;
+        CRegion outDmg = strips ? stripDamage(ctx.m_data.damage, size, margin, false)
+                                : ctx.m_data.damage.copy().expand(margin).intersect(bounds);
+        CRegion scnDmg = strips ? stripDamage(outDmg, size, margin, true)
+                                : outDmg.copy().expand(margin).intersect(bounds);
+        const uint64_t area = size.x * size.y;
+        const auto scene = pixels(scnDmg);
+        scenePixels += scene;
+        outputPixels += pixels(outDmg);
+        totalPixels += area;
+        fullFrames += scene == area;
 
         ctx.m_data.damage    = scnDmg;
         g_pendingOutDamage   = outDmg;
@@ -420,7 +464,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (g_enabled)
         scheduleRefresh();
 
-    return {"noir-crt", "Dual-damage CRT curvature + KMS cursor compensation for GRACE", "NOIR", "1.2.0"};
+    return {"noir-crt", "Dual-damage CRT curvature + KMS cursor compensation for GRACE", "NOIR", "1.3.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
