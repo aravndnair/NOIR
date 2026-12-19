@@ -1,14 +1,23 @@
 pragma Singleton
 import QtQuick
+import Quickshell
+import Quickshell.Io
 
 QtObject {
-    // 1. Monochrome Palette
-    readonly property color obsidian:   "#080808" // Primary matte surface
-    readonly property color graphite:   "#171717" // Elevated / hover surface
-    readonly property color charcoal:   "#343434" // Borders and hairline dividers
-    readonly property color midGrey:    "#777777" // Secondary / muted labels
-    readonly property color ivory:      "#E8E8E5" // Primary text and icons
-    readonly property color pureWhite:  "#FFFFFF" // Active highlight
+    readonly property FileView themeFile: FileView {
+        path: Quickshell.env("HOME") + "/.local/state/noir/theme"
+        watchChanges: true
+        onFileChanged: reload()
+    }
+    readonly property string selection: themeFile.text().trim()
+    readonly property bool grace: selection === "grace" || selection.startsWith("grace ")
+
+    readonly property color obsidian:   grace ? "#090502" : "#080808" // Primary matte surface
+    readonly property color graphite:   grace ? "#241006" : "#171717" // Elevated / hover surface
+    readonly property color charcoal:   grace ? "#754218" : "#343434" // Borders and hairline dividers
+    readonly property color midGrey:    grace ? "#cd924d" : "#777777" // Secondary / muted labels
+    readonly property color ivory:      grace ? "#ffca78" : "#E8E8E5" // Primary text and icons
+    readonly property color pureWhite:  grace ? "#fff1c2" : "#FFFFFF" // Active highlight
 
     // Semantic aliases
     readonly property color bgPrimary:     obsidian

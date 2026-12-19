@@ -1,10 +1,29 @@
-# NOIR — Monochrome Hyprland + Quickshell Desktop (Fedora)
+# NOIR + GRACE
 
-A custom monochrome desktop environment built from scratch for Fedora Linux using **Hyprland (0.57.2 Lua)** and **Quickshell (QML/JS)**.
+A Fedora desktop built with **Hyprland 0.57.2 (Lua)** and **Quickshell**.
+NOIR is the default monochrome theme. GRACE pairs Elden Ring artwork
+with an optional amber CRT filter and matching pixel cursors.
 
-Everything in this repo is custom built by me, none of these are forked or generated from any templates.
+![GRACE phosphor test chart with amber text and a waveform](docs/grace-phosphor.png)
 
----
+*Shader test chart. See the [GRACE guide](GRACE.md) for artwork credits, plugin requirements and recovery instructions.*
+
+## Desktop controls
+
+| Shortcut | Action |
+| --- | --- |
+| Super + H | Switch between NOIR and GRACE without reloading the monitor layout |
+| Super + Shift + H | Toggle live CRT and amber cursors in GRACE |
+| Super + D | Open the launcher with Margit artwork in GRACE |
+| Super + Return | Launch a terminal using the current theme |
+| Super + L | Lock the desktop |
+
+**The live filter also affects fullscreen games and video.** Turn it off with
+Super + Shift + H for original colours or to reduce GPU work during gameplay.
+For static phosphor, keep the filter enabled and run `hyprctl noir-crt scan off`.
+Use `hyprctl noir-crt scan on` to bring back the moving band.
+
+![GRACE amber pixel cursors shown enlarged](docs/grace-cursors.png)
 
 ## Multi-Monitor Architecture (Stage 4 Baseline)
 
@@ -31,7 +50,30 @@ git clone https://github.com/aravndnair/NOIR.git ~/NOIR
 cd ~/NOIR && ./install.sh
 ```
 
-Day-to-day shell service helpers installed by `./install.sh`:
+### Optional GRACE artwork and live CRT
+
+From a clean checkout in `~/NOIR`, back up any edits to `~/.local/bin/noir-fetch`
+before running setup. Artwork is downloaded, verified and rendered locally.
+
+```bash
+cd ~/NOIR
+sudo dnf install gcc ImageMagick pipewire-utils curl python3
+bash grace/setup --artwork
+```
+
+Log out and back into Hyprland. To enable live curvature and phosphor effects,
+check the [plugin prerequisites](GRACE.md) and run the following in that session.
+
+```bash
+bash ~/NOIR/grace/crt-plugin/manage.sh install
+bash ~/NOIR/grace/crt-plugin/manage.sh load
+bash ~/NOIR/grace/crt-plugin/manage.sh status
+```
+
+Select GRACE with Super + H, then enable the filter with Super + Shift + H.
+If updating an older plugin, use `bash ~/NOIR/grace/crt-plugin/manage.sh rebuild`.
+
+### Shell service helpers
 
 ```bash
 noir-shell status
@@ -41,14 +83,76 @@ noir-shell logs
 
 ---
 
+## GPU Performance, NVIDIA-First & Live CRT Benchmarks
+
+Tested on **ASUS / AMD Cezanne iGPU + NVIDIA RTX 3050 Mobile 4 GB**, **Fedora 45**, **NVIDIA driver `615.78.08`**, **Hyprland `0.57.2` (Lua)**, and an external **AOC Q27G4 (`HDMI-A-1`) at `2560 × 1440 @ 144 Hz`** using controlled 125 Hz `/dev/uinput` mouse motion on an empty workspace (`nvidia-smi` unaveraged per-second/500 ms sampling, never masked by telemetry smoothing).
+
+### 1. Session Routing, Hardware Cursors & Direct Scanout
+
+- `config/hypr/appearance.lua` automatically sets `cursor.no_hardware_cursors = 0` when `AQ_DRM_DEVICES`'s primary card has PCI vendor `0x10de` (NVIDIA), while leaving AMD-primary fallback sessions at default cursor settings.
+- `render.direct_scanout = 0` is set explicitly: enabling `direct_scanout = 1` with fullscreen `vkcube` on NVIDIA `615.78.08` causes `drmModeAddFB2WithModifiers` KMS import failures on `XB24` and swapchain thrashing (`~58.4–58.8%` Hyprland CPU, `P0 1980 MHz`, `30.29–30.52 W`).
+
+| Session & Cursor Mode (`damage_tracking = 2`, Shader OFF) | Idle GPU | 125 Hz Mouse GPU | Power (125 Hz) | P-State / Clocks | Hyprland CPU | Notes |
+| --- | ---: | ---: | ---: | --- | ---: | --- |
+| AMD-primary (`card1:card0`, default SW cursor) | 0% | 38–40% | 8.34–12.53 W | `P0` 1080–1342 MHz | — | `amd_irq = 128/s` |
+| AMD-primary (`no_hardware_cursors = 0`) | 0% | 40–42% | 13.09–27.02 W | `P0` 1417–1987 MHz | — | Cross-GPU blit overhead |
+| NVIDIA-first (`card0:card1`, SW cursor `no_hw = 2`) | 0% | 9% | 4.55–4.68 W | `P8` 210 / 375 MHz | 16.1–16.4% | `amd_irq = 0/s` |
+| NVIDIA-first + HW cursor (`no_hw = 0`, `ds = 0`) | 0% | **7%** | **4.53–4.61 W** | `P8` 210 / 375 MHz | **13.5%** | `hardwareCursorsInUse = true` |
+
+**NVIDIA-first session installation & rollback:**
+
+```bash
+bash ~/NOIR/grace/gpu-session install   # adds SDDM/DM entry "Hyprland (NOIR NVIDIA-first)"
+bash ~/NOIR/grace/gpu-session status    # checks active card order
+bash ~/NOIR/grace/gpu-session remove    # uninstalls the extra login entry
+```
+
+To fall back immediately without uninstalling, select regular **Hyprland** at login.
+
+### 2. Earlier curvature-only tests
+
+Native `decoration:screen_shader` with geometric barrel distortion creates horizontal/vertical black lines under `debug:damage_tracking = 2` because Hyprland clears pixels outside the scissor/damage box before the post-pass. `grace/crt-plugin/noir_crt.cpp` hooks `CHyprOpenGLImpl::end` and expands `damage` / `finalDamage` margins (`38 px` in 1.3 at `2560 × 1440`) while keeping `damage_tracking = 2` enabled, compensating KMS hardware cursor coordinates (`CPointerManager::getCursorPosForMonitor`), and applying the filter to fullscreen apps while enabled.
+
+| Curvature Configuration (NVIDIA-first, `2560×1440 @ 144 Hz`, HW Cursor) | Idle GPU | 125 Hz Mouse GPU | Power (125 Hz) | P-State | Hyprland CPU | Hyprland VRAM |
+| --- | ---: | ---: | ---: | --- | ---: | ---: |
+| Shader OFF (`damage_tracking = 2`) | 0% | 8–9% | 6.50–6.56 W | `P8` | 17.9% | 95 MB |
+| Native `glass.frag` + `damage_tracking = 1` | 0% | 36–43% | 9.15–9.30 W | `P5` | 22.3% | 111 MB (+16 MB) |
+| **`noir_crt.so` + `damage_tracking = 2` (permanent)** | **0%** | **9%** | **6.14–6.49 W** | **`P8`** | 20.6% | 111 MB (+16 MB) |
+
+**CPU, VRAM & ABI Compatibility Tradeoffs:**
+- In the original curvature-only benchmark, enabling `noir_crt.so` allocated Hyprland's offscreen screen-shader framebuffer (**+16 MB VRAM**, `95 → 111 MB`) and added ~`2–3%` Hyprland CPU overhead during active 125 Hz mouse motion while keeping the GPU in `P8` (`210/375 MHz`) and idle utilization at `0%`.
+- The plugin validates exact Hyprland ABI compatibility (`abiHash` / `__hyprland_api_get_hash()`) in both `grace/crt-plugin/manage.sh` and `PLUGIN_INIT`. After Hyprland upgrades, startup falls back safely to flat rendering until you run `bash ~/NOIR/grace/crt-plugin/manage.sh rebuild` (use `install` / `unload` / `uninstall` / `status` to manage).
+
+### 3. GRACE Margit Launcher, Artwork & Physical HDMI Recovery
+
+- **Margit Launcher & Pre-rendered Artwork**: In GRACE (`Super + H`), `Super + D` displays dithered amber Margit artwork beside Wofi (`bash ~/NOIR/grace/artwork --launcher`), and pre-rendered CRT wallpapers avoid continuous idle shader cost.
+- **Physical HDMI Unplug Recovery**: Verified under NVIDIA-first + `noir_crt.so` + `External only` (`HDMI-A-1` `2560×1440 @ 144 Hz`): physically disconnecting HDMI triggered compositor-native `eDP-1` recovery (`noir-zero-recover.last`) automatically before the 120-second rollback deadline, and reconnecting HDMI restored `2560×1440 @ 144 Hz`, hardware cursors, `damage_tracking = 2`, and all NOIR surfaces cleanly with zero crashes.
+
+### 4. GRACE desktop measurements
+
+The v1.4 shader uses the v1.3 plugin. The dashboard batches readings, calculates network rates from elapsed time and plots the last 60 seconds. Workspace slides use speed 2.25 and focus borders change colour instantly. The GRACE Kitty profile disables cursor blinking.
+
+Two 15-minute recordings on the RTX 3050 Mobile with the CRT filter active
+captured 3,583 valid NVIDIA samples each. Application, lock-screen and workspace
+activity differed between recordings. These are reference measurements for
+this laptop, not a controlled estimate of the sweep cost or a gaming benchmark.
+
+| Moving band | Average NVIDIA utilization | Average GPU power |
+| --- | ---: | ---: |
+| On | 4.35% | 4.92 W |
+| Off | 1.65% | 4.58 W |
+
+For intermittent spikes, compare utilization with clock speed, power and
+duration. A short sample at 210 MHz can show high utilization at about 4 W.
+
 ## Roadmap
 
 - **Stage 5 — Responsive Scaling**: Proportional scaling above the `1920x1080` laptop visual reference (`NoirWallpaper` / `BlockClock` and display-size safeguards) with zero change to `1080p` appearance.
-- **Display Mode Management**: Monitor-independent `Extend`, `External only`, and `Laptop only` modes, Quick Settings `Displays` controls (monitor detection, resolution/refresh selection, persistent preferences), and automatic laptop display recovery if an external monitor disconnects while in external-only mode.
+- **Display Mode Management (Remaining UI Controls)**: Core `Extend`, `External only`, and `Laptop only` switching via `noir-display`, Quick Settings `Displays`, independent timed rollback, and automatic HDMI-unplug recovery are implemented; resolution/refresh-rate selection and persistent per-monitor preferences remain planned.
 
 ---
 
 ## Known Deferred Issues
 
 - **NOIR-BUG-002**: Intermittent tiled-window content-resizing lag.
-- **NOIR-BUG-003**: Dock-launched applications inheriting `noir-shell.service`'s cgroup (`KillMode=control-group`), causing them to terminate when the shell service is stopped or restarted.
+- **NOIR-BUG-003**: New dock launches use separate systemd user scopes. Older applications still inside `noir-shell.service` can close on restart. Check `systemd-cgls --user-unit=noir-shell.service` and save work before restarting.

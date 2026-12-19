@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -euo pipefail
+base="$HOME/NOIR/grace"
+dir="$HOME/.local/state/noir"
+state="$dir/theme"
+read_theme() {
+    mode=noir
+    # Ignore any extra fields from older state files.
+    if [[ -r $state ]]; then read -r mode _ < "$state" || true; fi
+}
+read_theme
+
+sync_cursor() {
+    local saved="$dir/cursor.restore" theme size
+    local index="${XDG_DATA_HOME:-$HOME/.local/share}/icons/NOIR-Amber/index.theme"
+    if [[ $mode == grace && -f $dir/glass && $(<"$dir/glass") == on ]] &&
+       hyprctl plugin list 2>/dev/null | grep -q noir-crt; then
+        if [[ ! -f $index || $base/cursor.py -nt $index ]]; then
+            python3 "$base/cursor.py" || return 1
+        fi
+        if [[ ! -s $saved ]]; then
+            theme=${HYPRCURSOR_THEME:-${XCURSOR_THEME:-default}}
+            size=${HYPRCURSOR_SIZE:-${XCURSOR_SIZE:-24}}
+            printf '%s\n' "$theme" "$size" > "$saved"
+        fi
+        size=$(tail -n1 "$saved")
+        hyprctl setcursor NOIR-Amber "$size"
+    elif [[ -s $saved ]]; then
+        { read -r theme; read -r size; } < "$saved"
+        hyprctl setcursor "$theme" "$size" && rm -f "$saved"
+    fi
+}
+
+case "$1" in
+cursor) sync_cursor ;;
+lock)
+    if pidof hyprlock >/dev/null; then exit 0; fi
+    if [[ $mode == grace && -r $base/lock.conf ]]; then
+        exec hyprlock -c "$base/lock.conf"
+    fi
+    exec hyprlock ;;
+glass)
+    [[ $mode == grace ]] || exit 0
+    mkdir -p "$dir"
+    exec 9>"$dir/control.lock"
+    flock 9
+    if ! hyprctl plugin list 2>/dev/null | grep -q 'noir-crt'; then
+        bash "$base/crt-plugin/manage.sh" load >/dev/null 2>&1 || true
+    fi
+    if hyprctl plugin list 2>/dev/null | grep -q 'noir-crt'; then
+        hyprctl noir-crt toggle >/dev/null
+        sync_cursor
+        exit 0
+    fi
+    echo "noir-crt plugin unavailable or ABI-mismatched; run: bash ~/NOIR/grace/crt-plugin/manage.sh rebuild" >&2
+    exit 0 ;;
+toggle)
+    mkdir -p "$dir"
+    exec 9>"$dir/control.lock"
+    flock 9
+    read_theme
+    if [[ $mode == grace ]]; then mode=noir; else mode=grace; fi
+    echo "$mode" > "$state.tmp"
+    mv "$state.tmp" "$state"
+    # Reloading Hyprland also reapplies the eDP/HDMI startup rules.
+    active=e8e8e5ff
+    inactive=343434ee
+    if [[ $mode == grace ]]; then active=ff9d32ff; inactive=653712ee; fi
+    hyprctl eval "hl.config({general={col={active_border='rgba($active)',inactive_border='rgba($inactive)'}}})"
+    if hyprctl plugin list 2>/dev/null | grep -q 'noir-crt'; then
+        # The plugin reads the new theme without changing the glass preference.
+        if [[ $(hyprctl noir-crt refresh) != ok ]]; then
+            # Compatibility with v1 until the plugin is rebuilt.
+            if [[ -f $dir/glass && $(<"$dir/glass") == on ]]; then
+                if [[ $mode == noir ]]; then
+                    hyprctl noir-crt off
+                    echo on > "$dir/glass"
+                else
+                    hyprctl noir-crt on
+                fi
+            fi
+        fi
+    fi
+    sync_cursor ;;
+terminal)
+    if [[ $mode == grace ]]; then exec kitty -c "$base/kitty.conf"; fi
+    exec kitty ;;
+menu)
+    if [[ $mode == grace ]]; then
+        if [[ -s $base/margit.png ]]; then
+            # GTK needs an absolute URL when Wofi loads CSS from memory.
+            css=$(mktemp --suffix=.css)
+            trap 'rm -f "$css"' EXIT
+            cat "$base/style.css" > "$css"
+            cat >> "$css" <<CSS
+window {
+    background-image: url("file://$base/margit.png");
+    background-repeat: no-repeat;
+    background-position: left center;
+    background-size: 224px 336px;
+    border-radius: 14px;
+}
+#outer-box {
+    margin-left: 224px;
+    padding-left: 12px;
+    border-left: 1px solid #764117;
+}
+CSS
+            wofi --show drun --width 686 --height 340 --style "$css" --prompt "MARGIT // SEARCH"
+            exit
+        fi
+        exec wofi --show drun --style "$base/style.css" --prompt "GRACE // SEARCH"
+    fi
+    exec wofi --show drun ;;
+*) exit 2 ;;
+esac

@@ -129,7 +129,7 @@ PanelWindow {
                             if (dockWindow.hoveredIndex === index)
                                 dockWindow.hoveredIndex = -1;
                         }
-                        onClicked: Quickshell.execDetached({ command: modelData.cmd })
+                        onClicked: Quickshell.execDetached({ command: ["systemd-run", "--user", "--scope", "--quiet", "--"].concat(modelData.cmd) })
                     }
                 }
             }

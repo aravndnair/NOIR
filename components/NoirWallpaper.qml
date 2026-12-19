@@ -27,7 +27,7 @@ PanelWindow {
     // 1. Background layer: B&W matte + grain wallpaper
     Image {
         anchors.fill: parent
-        source: Qt.resolvedUrl("../assets/wallpapers/resized-Code_Generated_Image.jpg")
+        source: Theme.grace ? "" : Qt.resolvedUrl("../assets/wallpapers/resized-Code_Generated_Image.jpg")
         fillMode: Image.PreserveAspectCrop
         horizontalAlignment: Image.AlignHCenter
         verticalAlignment: Image.AlignVCenter
@@ -36,7 +36,15 @@ PanelWindow {
         mipmap: true
     }
 
-    // 2. Middle layer: Zemon-style block clock (always visible, matte Ivory)
+    Loader {
+        anchors.fill: parent
+        // Keep the bright rune below the original clock on both monitors.
+        transform: Translate { y: Math.round(bigClock.y + bigClock.height + 16 - wallpaperWindow.height * 0.20) }
+        active: Theme.grace
+        sourceComponent: Component { GraceWallpaper {} }
+    }
+
+    // 2. Middle layer: Shared NOIR home-screen clock
     BlockClock {
         id: bigClock
         anchors.horizontalCenter: parent.horizontalCenter
@@ -47,11 +55,12 @@ PanelWindow {
         cellGap: 0
         digitSpacing: 20
         colonExtraGap: 52
-        blockColor: "#B8E8E8E5"
+        blockColor: Theme.grace ? "#B8FFCA78" : "#B8E8E8E5"
     }
 
     // 2.5 Soft radial fade behind the sculpture's head/neck
     Canvas {
+        visible: !Theme.grace
         anchors.fill: parent
         onPaint: {
             const ctx = getContext("2d");
@@ -77,7 +86,7 @@ PanelWindow {
         font.weight: Font.Bold
         font.pixelSize: 13
         font.letterSpacing: 5.0
-        color: "#AAE8E8E5"
+        color: Theme.grace ? "#AAFFCA78" : "#AAE8E8E5"
         renderType: Text.NativeRendering
     }
 
@@ -85,6 +94,7 @@ PanelWindow {
     Image {
         anchors.fill: parent
         source: Qt.resolvedUrl("../assets/wallpapers/resized-Code_Generated_Image_fg.png")
+        visible: !Theme.grace
         fillMode: Image.PreserveAspectCrop
         horizontalAlignment: Image.AlignHCenter
         verticalAlignment: Image.AlignVCenter

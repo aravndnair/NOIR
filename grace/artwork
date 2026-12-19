@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Build the local GRACE artwork from pinned downloads, without committing copies.
+set -euo pipefail
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if command -v magick >/dev/null; then im=magick; else im=convert; fi
+command -v "$im" >/dev/null || { echo 'Install ImageMagick first.' >&2; exit 1; }
+fetch() {
+    local name=$1 url=$2 alternate=${4:-} actual expected
+    shift 2
+    local -a urls=("$url")
+    if [[ -n $alternate ]]; then
+        urls+=("${url/\/large\//\/4k\/}")
+    fi
+    echo "Fetching $name"
+    for url in "${urls[@]}"; do
+        if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 90 \
+            -H 'Accept: image/jpeg, image/png' "$url" -o "$tmp/download"; then
+            continue
+        fi
+        actual=$(sha256sum < "$tmp/download")
+        actual=${actual%% *}
+        for expected in "$@"; do
+            [[ $actual == "$expected" ]] || continue
+            mv "$tmp/download" "$tmp/$name"
+            echo "$name: OK"
+            return 0
+        done
+        echo "Rejected $name download (SHA-256 $actual)" >&2
+    done
+    if [[ $name == margit.jpg ]]; then
+        echo "Margit unavailable. Keeping existing artwork or compact search." >&2
+        return 0
+    fi
+    if [[ -z $alternate ]]; then
+        echo "Cannot verify required wallpaper $name" >&2
+        return 1
+    fi
+    echo "Warning: $name unavailable. Keeping existing portrait or using an amber emblem. Retry with bash grace/artwork." >&2
+}
+fetch margit.jpg https://eldenring.wiki.fextralife.com/file/Elden-Ring/margit-the-fell-omen-boss-elden-ring-wiki-guide.jpg 58c43b12a47e88de8908069cac63470c5a2106c97154ad7b120c6f6bb57b9768
+if [[ ${1:-} == --launcher ]]; then
+    if [[ -s $tmp/margit.jpg ]]; then install -m644 "$tmp/margit.jpg" margit.jpg; fi
+    bash ./render
+    exit
+fi
+fetch marika-b.jpg https://images2.alphacoders.com/139/1395741.jpg ba0d140f9164487f460a99fbc7371384446d0ecd6696489ef834c75810052477
+fetch maliketh https://images6.alphacoders.com/124/1248290.png b7e53432e3b901d959ddfbcc732e3fbf68b1d173b8c740475c8338b89b76a8b2
+fetch malenia 'https://cdna.artstation.com/p/assets/images/images/048/702/502/large/christian-angel-melrtw150.jpg?1650709537' 131a12b8ed30ea570ef6574b5e8e59b4e37d9578cf838e20f3cc927a59af76a2 \
+    98f51266029f12da689c2643e9c43946608659076e0e2017caef2e1351edd715 \
+    cfd39383e7e47abb1b26d5472f83e7042e68c1294acc10118a2cdbad4f33c5af
+fetch midra 'https://cdnb.artstation.com/p/assets/images/images/079/349/719/large/anato-finnstark-web.jpg?1724686899' 7ebd172de08cb901ad9858d4e3daef85b7d93ee9383fd8e2337b64adb8c0a357 \
+    cacd965be0c233fdf87839fcf8b7963a1a104b6f1c5c29e29dda50deb049b2b9 \
+    dc4bb5bafcee40a99c624dce1eb2b74dda872355e7b412bc0ba699d675c2b138
+fetch radahn 'https://cdna.artstation.com/p/assets/images/images/091/230/998/large/gavin-wynford-radahn.jpg?1756217245' 11fcc385875acc0f7912ad6bbbb30c799c31ea1caee4ebde762e994bdb61e459 \
+    b12ccede3128cd0eeb10f11fd07419158619e33b803de442d57a7cc057af8fdc \
+    95c4905c03099df58296df72078898eee2b7b0acf1f172e16d246aad49793fa0
+
+"$im" xc:'#030100' xc:'#310e02' xc:'#7a2604' xc:'#de5e08' xc:'#ffb029' xc:'#fff2b0' +append "$tmp/gold.png"
+portrait() {
+    if [[ ! -f "$tmp/$1" ]]; then
+        if [[ ! -s "$1.png" ]]; then
+            "$im" -size 160x160 xc:'#040201' -fill none -stroke '#ffb029' -strokewidth 2 \
+                -draw 'circle 80,82 80,42 line 80,18 80,144 arc 32,4 128,54 15,165' "$tmp/$1.png"
+        fi
+        return 0
+    fi
+    "$im" "$tmp/$1" -alpha off -crop "$2" +repage -resize "$3!" \
+        -colorspace Gray -level "$4" -ordered-dither o8x8,6 -colorspace sRGB \
+        "$tmp/gold.png" -clut -sample 200% \
+        \( +clone -level 65%,100% -blur 0x3 -evaluate multiply 0.35 \) \
+        -compose screen -composite -depth 8 "$tmp/$1.png"
+}
+portrait malenia 1320x1320+330+92 160x160 7%,69%
+portrait midra 713x713+0+0 88x88 6%,88%
+portrait radahn 1358x792+0+61 240x140 6%,88%
+portrait maliketh 2560x1440+0+0 742x417 4%,79%
+# Keep the lock controls on the left. Bake scanlines into the right inset.
+"$im" -size 1x1 xc:white xc:'#dcdcdc' -append "$tmp/lines.png"
+"$im" -size 2560x1440 xc:'#040201' "$tmp/maliketh.png" -geometry +960+303 -composite \
+    -stroke '#d18b33' -strokewidth 2 -fill none \
+    -draw 'path "M 946,320 V 289 H 977 M 2427,289 H 2458 V 320 M 946,1120 V 1151 H 977 M 2427,1151 H 2458 V 1120"' \
+    \( -size 2560x1440 tile:"$tmp/lines.png" \) -geometry +0+0 -compose multiply -composite \
+    -depth 8 "$tmp/lock.png"
+mv "$tmp/lock.png" "$tmp/maliketh.png"
+for file in margit.jpg marika-b.jpg malenia.png midra.png radahn.png maliketh.png; do
+    [[ -f "$tmp/$file" ]] || continue
+    install -m644 "$tmp/$file" "$file"
+done
+bash ./render

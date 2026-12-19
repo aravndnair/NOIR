@@ -19,7 +19,7 @@ PanelWindow {
     exclusiveZone: 0
 
     implicitWidth: 276
-    implicitHeight: 320
+    implicitHeight: Theme.grace ? 540 : 320
     color: "transparent"
 
     Item {
@@ -37,23 +37,52 @@ PanelWindow {
             spacing: 13
 
             NoirText {
-                text: "SYSTEM"
+                text: Theme.grace ? "RADAHN // SYSTEM" : "SYSTEM"
                 variant: "label"
                 highlight: true
                 font.pixelSize: 12
                 font.letterSpacing: 3.0
             }
 
-            Repeater {
-                model: [
-                    { icon: "cpu",  name: "CPU",  value: SystemService.cpuPercent + "%", ratio: SystemService.cpuPercent / 100.0 },
-                    { icon: "ram",  name: "RAM",  value: SystemService.ramUsedGiB.toFixed(1) + " / " + SystemService.ramTotalGiB.toFixed(1) + " GiB", ratio: SystemService.ramRatio },
-                    { icon: "gpu",  name: "GPU",  value: SystemService.gpuPercent + "%", ratio: SystemService.gpuPercent / 100.0 },
-                    { icon: "nvme", name: "NVMe", value: SystemService.diskUsedGiB + " / " + SystemService.diskTotalGiB + " GiB", ratio: SystemService.diskRatio }
-                ]
+            Image {
+                visible: Theme.grace
+                Layout.fillWidth: true
+                Layout.preferredHeight: 140
+                source: Theme.grace ? Qt.resolvedUrl("../grace/radahn.png") : ""
+                smooth: false
+            }
+            GraceHistory {
+                visible: Theme.grace
+                Layout.fillWidth: true
+                cpu: SystemService.cpuPercent
+                gpu: SystemService.gpuPercent
+                sampleTs: SystemService.sampleTs
+                sampleSeq: SystemService.sampleSeq
+            }
 
+            Repeater {
+                // Keep delegates alive when telemetry changes.
+                model: 4
                 ColumnLayout {
-                    required property var modelData
+                    required property int index
+                    readonly property string metricIcon: index === 0 ? "cpu" : index === 1 ? "ram" : index === 2 ? "gpu" : "nvme"
+                    readonly property string metricName: index === 0 ? "CPU" : index === 1 ? "RAM" : index === 2 ? "GPU AVG" : "NVMe"
+                    readonly property string metricValue: {
+                        switch (index) {
+                        case 0: return SystemService.cpuPercent + "%";
+                        case 1: return SystemService.ramUsedGiB.toFixed(1) + " / " + SystemService.ramTotalGiB.toFixed(1) + " GiB";
+                        case 2: return !SystemService.gpuAvailable ? "—" : SystemService.gpuPercent + "%";
+                        default: return SystemService.diskUsedGiB + " / " + SystemService.diskTotalGiB + " GiB";
+                        }
+                    }
+                    readonly property real metricRatio: {
+                        switch (index) {
+                        case 0: return SystemService.cpuPercent / 100.0;
+                        case 1: return SystemService.ramRatio;
+                        case 2: return SystemService.gpuPercent / 100.0;
+                        default: return SystemService.diskRatio;
+                        }
+                    }
                     Layout.fillWidth: true
                     spacing: 5
 
@@ -61,10 +90,10 @@ PanelWindow {
                         Layout.fillWidth: true
                         spacing: Theme.spaceSm
 
-                        NoirIcon { name: modelData.icon; iconColor: Theme.ivory }
-                        NoirText { text: modelData.name; variant: "label"; highlight: true }
+                        NoirIcon { name: metricIcon; iconColor: Theme.ivory }
+                        NoirText { text: metricName; variant: "label"; highlight: true }
                         Item { Layout.fillWidth: true }
-                        NoirText { text: modelData.value; variant: "mono"; font.pixelSize: 11 }
+                        NoirText { text: metricValue; variant: "mono"; font.pixelSize: 11 }
                     }
 
                     Item {
@@ -74,8 +103,7 @@ PanelWindow {
                         Rectangle {
                             anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
                             color: Theme.ivory
-                            width: Math.max(2, Math.round(parent.width * modelData.ratio))
-                            Behavior on width { NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
+                            width: Math.max(2, Math.round(parent.width * metricRatio))
                         }
                     }
                 }
