@@ -41,7 +41,7 @@ void main() {
     // Fixed phosphor texture, independent of the rolling band and frame time.
     float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584)))) - 0.5;
     level = clamp(level + grain * 0.035 * min(1.0, drive * 6.0), 0.0, 1.0);
-    float glow = 0.62 * halo(uv, pixel * 1.5) + 0.31 * halo(uv, pixel * 3.5);
+    float glow = 0.77 * halo(uv, pixel * 1.5) + 0.43 * halo(uv, pixel * 3.5);
     // Stagger the phosphor dots on alternating rows. Anchor them to
     // the glass so scrolling and the tracking band leave the mask still.
     vec2 grid = gl_FragCoord.xy;
