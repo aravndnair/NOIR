@@ -1,0 +1,294 @@
+#!/usr/bin/python3
+"""Steam AppID 376210. Keep Proton in Steam's environment, recovery in systemd."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import select
+import re
+import signal
+import socket
+import subprocess as sp
+import sys
+import time
+
+UNIT = "noir-evrima.service"
+SCRIPT = Path(__file__).resolve()
+ROOT = Path(os.environ["XDG_RUNTIME_DIR"]) / "noir-evrima"
+STATE = ROOT / "restore.json"
+CURSOR = Path.home() / ".local/state/noir/cursor.restore"
+HDMI = "HDMI-A-1"
+GAME = (1920, 1080, 119.88)
+
+
+def ctl(*args):
+    return sp.check_output(["hyprctl", *args], text=True, timeout=4).strip()
+
+
+def monitors():
+    return json.loads(ctl("-j", "monitors"))
+
+
+def external(outputs):
+    return len(outputs) == 1 and outputs[0]["name"] == HDMI
+
+
+def matches(m, mode):
+    w, h, hz = mode
+    return (m["width"], m["height"]) == (w, h) and abs(m["refreshRate"] - hz) < .03
+
+
+def switch(original, mode, *, restoring=False):
+    # Never enable a disconnected output or touch a recovered laptop panel.
+    outputs = monitors()
+    if not external(outputs):
+        raise RuntimeError("HDMI-only layout changed")
+    m = outputs[0]
+    if m.get("description") != original.get("description"):
+        raise RuntimeError("HDMI monitor changed")
+    if restoring or not matches(m, mode):
+        w, h, hz = mode
+        # NOIR declares the AOC by description. Update both matching rules
+        # together so a later modeset cannot select the stale 1080p rule.
+        selectors = [HDMI]
+        if m.get("description"):
+            selectors.insert(0, "desc:" + m["description"])
+        rate = f"{hz:.2f}".rstrip("0").rstrip(".")
+        rules = [('hl.monitor({output=%s,mode="%dx%d@%s",'
+                  'position="%dx%d",scale=%g,disabled=false})' %
+                  (json.dumps(key, ensure_ascii=False), w, h, rate, original["x"],
+                   original["y"], original["scale"])) for key in selectors]
+        ctl("eval", "\n".join(rules))
+        time.sleep(1.6)
+    def verified():
+        outputs = monitors()
+        if external(outputs):
+            m = outputs[0]
+            if (matches(m, mode) and m["hardwareCursorsInUse"]
+                    and m.get("description") == original.get("description")
+                    and all(m[k] == original[k] for k in ("x", "y", "scale", "transform"))):
+                return True
+        return False
+
+    start = time.monotonic()
+    for delay in ([1.4, 8.4] if restoring else [0]):
+        time.sleep(max(0, start + delay - time.monotonic()))
+        if not verified():
+            actual = [(x["name"], x["width"], x["height"], x["refreshRate"])
+                      for x in monitors()]
+            raise RuntimeError(f"failed to verify {mode}, observed {actual}")
+    print("Verified", HDMI, mode, flush=True)
+
+
+def crt():
+    if "noir-crt" not in ctl("plugin", "list"):
+        if "glass.frag" in ctl("getoption", "decoration:screen_shader"):
+            raise RuntimeError("GRACE shader active without CRT plugin")
+        return None
+    info = json.loads(ctl("-j", "noir-crt", "status"))
+    stats = dict(item.split("=", 1) for item in ctl("noir-crt", "stats").split())
+    return dict(enabled=info["enabled"], active=info["active"],
+                grace=info["grace"], sweep=stats["sweep"] == "true")
+
+
+def effects(saved, restore):
+    if saved is None:
+        return
+    current = crt()
+    if current is None:
+        raise RuntimeError("CRT plugin unavailable")
+    sweep = saved["sweep"] if restore else False
+    # In NOIR the enabled flag is a dormant GRACE preference.
+    enabled = saved["enabled"] if restore else saved["enabled"] and not saved["grace"]
+    if current["sweep"] != sweep:
+        ctl("noir-crt", "scan", "on" if sweep else "off")
+    if current["enabled"] != enabled:
+        ctl("noir-crt", "on" if enabled else "off")
+    now = crt()
+    if now["sweep"] != sweep or now["enabled"] != enabled or now["active"] != (restore and saved["active"]):
+        raise RuntimeError("CRT state verification failed")
+
+
+def cursor(snapshot, restore):
+    if snapshot:
+        theme, size = snapshot
+        if restore and not CURSOR.exists():
+            CURSOR.write_text(f"{theme}\n{size}\n")
+        if ctl("setcursor", "NOIR-Amber" if restore else theme, size) != "ok":
+            raise RuntimeError("cursor sync failed")
+
+
+def prepare():
+    outputs = monitors()
+    if not external(outputs):
+        print("Leaving laptop or multi-monitor layout unchanged", flush=True)
+        return
+    m = outputs[0]
+    if not m["hardwareCursorsInUse"] or m["transform"] != 0:
+        raise RuntimeError("expected unrotated HDMI with hardware cursors")
+    saved = crt()
+    base = None
+    if saved and saved["active"]:
+        base = CURSOR.read_text().splitlines()
+        if len(base) != 2 or not base[1].isdigit():
+            raise RuntimeError("invalid GRACE cursor.restore")
+    data = dict(monitor=m, crt=saved, cursor=base,
+                instance=os.environ["HYPRLAND_INSTANCE_SIGNATURE"])
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(STATE)
+    effects(saved, False)
+    cursor(base, False)
+    switch(m, GAME)
+
+
+def recover():
+    with (ROOT / "restore.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not STATE.exists():
+            return
+        data = json.loads(STATE.read_text())
+        if data["instance"] != os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            raise RuntimeError("different compositor session, refusing stale monitor rules")
+        m = data["monitor"]
+        def display():
+            outputs = monitors()
+            if not outputs:
+                raise RuntimeError("waiting for display recovery")
+            if external(outputs):
+                switch(m, (m["width"], m["height"], m["refreshRate"]), restoring=True)
+            else:
+                print("Preserving recovered display topology", flush=True)
+        failed = []
+        for action in (display, lambda: effects(data["crt"], True),
+                       lambda: cursor(data["cursor"], True)):
+            for attempt in range(3):
+                try:
+                    action()
+                    break
+                except Exception as error:
+                    print(f"Recovery attempt {attempt+1}: {error}", flush=True)
+                    if attempt == 2:
+                        failed.append(str(error))
+                    else:
+                        time.sleep(.5)
+        if failed:
+            raise RuntimeError(", ".join(failed))
+        STATE.unlink()
+        print("Restored original session", flush=True)
+
+
+def guard(pid):
+    # ExecStopPost is already registered when this service starts.
+    with os.fdopen(os.pidfd_open(pid), "rb", buffering=0) as owner:
+        prepare()
+        address = os.environ["NOTIFY_SOCKET"]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.connect(address.replace("@", "\x00", 1) if address.startswith("@") else address)
+            sock.sendall(b"READY=1")
+        # The Steam waitforexitandrun chain spans Proton and EAC handoffs.
+        # Its lifetime is stronger evidence than Wine's mutable task name.
+        select.select([owner], [], [])
+        print("Wrapper exited, checking for surviving game processes", flush=True)
+        wait_for_handoff()
+
+
+def game_present():
+    # Only needed after the wrapper exits (including SIGKILL). Include hidden
+    # windows, pre-window clients and the original launcher's descendants.
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            args = (proc / "cmdline").read_bytes().lower().split(b"\0")
+            if not args[0]:
+                continue
+            exe = args[0].replace(b"\\", b"/").split(b"/")[-1]
+            if exe.startswith(b"theisleclient") or exe == b"theisle.exe":
+                return True
+            env = (proc / "environ").read_bytes().split(b"\0")
+            if b"SteamAppId=376210" in env or b"SteamGameId=376210" in env:
+                if (any(b"theisle" in arg and b".exe" in arg for arg in args)
+                        or b"easyanticheat" in exe or b"waitforexitandrun" in args):
+                    return True
+        except OSError:
+            continue
+    try:
+        clients = json.loads(ctl("-j", "clients"))
+    except (OSError, sp.SubprocessError, ValueError) as error:
+        # A transient IPC failure is not evidence that the game has closed.
+        print(f"Waiting for Hyprland clients: {error}", flush=True)
+        return True
+    return any((c.get("class") or "").lower() in
+               ("steam_app_376210", "theisleclient-win64-shipping.exe") for c in clients)
+
+
+def wait_for_handoff():
+    # Require a continuous quiet period. No startup deadline can expire
+    # during play and a single intermediary exit cannot trigger recovery.
+    quiet_since = time.monotonic()
+    while True:
+        if game_present():
+            quiet_since = time.monotonic()
+        elif time.monotonic() - quiet_since >= 12:
+            return
+        time.sleep(1)
+
+
+def instance():
+    # Steam may have been started before the compositor exported its signature.
+    instances = re.findall(r"^instance ([^:]+):", ctl("instances"), re.M)
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if sig in instances:
+        return sig
+    if len(instances) != 1:
+        raise RuntimeError("cannot identify a unique Hyprland session")
+    return instances[0]
+
+
+def launch(args):
+    ids = {os.environ[k] for k in ("SteamAppId", "SteamGameId") if os.environ.get(k)}
+    if not args or ids != {"376210"}:
+        raise RuntimeError("expected Steam AppID 376210 and %command%")
+    with (ROOT / "launch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("Evrima launcher already running")
+        if STATE.exists():
+            raise RuntimeError("pending recovery, run gaming/evrima --restore")
+        sig = instance()
+        sp.run(["systemd-run", "--user", "--collect", "--unit=" + UNIT,
+                "--property=Type=notify", "--property=TimeoutStartSec=30",
+                "--property=TimeoutStopSec=60", "--property=UMask=0077",
+                "--property=ExecStopPost=" + str(SCRIPT) + " --recover",
+                "--setenv=HYPRLAND_INSTANCE_SIGNATURE=" + sig,
+                str(SCRIPT), "--guard", str(os.getpid())], check=True)
+        # Do not stop the guard in finally. Steam helpers can return before
+        # the game exits. The guard alone owns automatic recovery.
+        child = sp.Popen(args)
+
+        def forward(signum, frame):
+            child.send_signal(signum)
+            raise SystemExit(128 + signum)
+
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            signal.signal(sig, forward)
+        code = child.wait()
+        return code if code >= 0 else 128 - code
+
+
+if __name__ == "__main__":
+    ROOT.mkdir(mode=0o700, exist_ok=True)
+    args = sys.argv[1:]
+    if args == ["--restore"]:
+        if sp.run(["systemctl", "--user", "is-active", "--quiet", UNIT]).returncode == 0:
+            sp.run(["systemctl", "--user", "stop", UNIT], check=True)
+        os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = instance()
+        recover()
+    elif args == ["--recover"]:
+        recover()
+    elif args[:1] == ["--guard"]:
+        guard(int(args[1]))
+    else:
+        sys.exit(launch(args))

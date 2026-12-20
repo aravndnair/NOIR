@@ -145,6 +145,70 @@ this laptop, not a controlled estimate of the sweep cost or a gaming benchmark.
 For intermittent spikes, compare utilization with clock speed, power and
 duration. A short sample at 210 MHz can show high utilization at about 4 W.
 
+## The Isle Evrima on external HDMI
+
+The optional [Steam wrapper](gaming/evrima) is for AppID 376210 on the NOIR
+Hyprland session. It uses Python 3, Linux pidfds, hyprctl and the systemd user
+manager. With NOIR installed in `~/NOIR`, run `chmod +x ~/NOIR/gaming/evrima`.
+No persistent service or Proton installation is required by the wrapper.
+
+In Steam → The Isle → Properties → General, save the previous launch options.
+For this installation, replace the field with this single line, keeping the
+existing game arguments after `%command%`:
+
+```text
+/home/aravindnairu/NOIR/gaming/evrima %command% -fullscreen -ResX=1920 -ResY=1080
+```
+
+Adjust the absolute path for a different account. Steam supplies the command
+and AppID. The wrapper forwards the argument vector without shell evaluation.
+Keep MangoHud out of the launch options. To uninstall, restore the previous
+Steam field after exiting the game.
+
+With HDMI-A-1 as the only active output, the transient `noir-evrima.service`
+saves the live mode, position, scale, CRT and sweep state, and GRACE cursor
+information under `$XDG_RUNTIME_DIR/noir-evrima/`. It switches to the base
+cursor when GRACE is active and verifies 1920×1080 at 119.88 Hz with hardware
+cursors before Steam proceeds. Use a normal unrotated output. Laptop-only
+and multi-display sessions pass through without display or theme changes.
+The wrapper does not change the power profile, GPU order, direct scanout,
+game settings or Proton prefix.
+
+### Recovery and troubleshooting
+
+The guard waits on the wrapper's Linux pidfd while the wrapper waits for
+Steam's command. There is no five-minute gameplay cutoff. After command
+exit or wrapper death, the guard checks for surviving Proton, anti-cheat
+and game processes and Hyprland game windows. It requires 12 continuous
+seconds without a match before systemd runs recovery via `ExecStopPost`.
+Setup failures trigger recovery directly. If a helper hangs after the game
+closes, use the emergency command below.
+
+The launcher sets both the monitor description and HDMI-A-1 rules together.
+Recovery checks the actual mode, position, scale, transform and hardware
+cursors at 3 and 10 seconds, with up to three attempts. Allow about 22
+seconds after the last process exits for normal recovery to finish.
+CRT, sweep and cursor restoration are retried independently. NOIR handles
+HDMI unplug. Recovery leaves an active laptop or extended layout alone.
+Avoid changing themes or monitor layouts during play.
+
+For immediate restoration in the same Hyprland session, run:
+
+```bash
+~/NOIR/gaming/evrima --restore
+```
+
+This explicitly stops the guard without killing Steam or the game and
+bypasses the handoff wait. Use it after the game closes. Failed recovery
+keeps `$XDG_RUNTIME_DIR/noir-evrima/restore.json` for a retry. Repeating the
+command after successful restoration leaves the desktop unchanged.
+Check `journalctl --user -u noir-evrima.service -n 40` and `hyprctl monitors`.
+If startup fails, confirm the HDMI mode is advertised, the user manager is
+available, and GRACE has its original cursor saved in
+`~/.local/state/noir/cursor.restore` when the filter is active. An existing
+launcher blocks duplicates. A saved state from a different compositor
+session is never applied automatically.
+
 ## Roadmap
 
 - **Stage 5 — Responsive Scaling**: Proportional scaling above the `1920x1080` laptop visual reference (`NoirWallpaper` / `BlockClock` and display-size safeguards) with zero change to `1080p` appearance.
