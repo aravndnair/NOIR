@@ -85,6 +85,39 @@ order=$(gpu_order "$sys" "$dev")
 echo disconnected > "$sys/card10-HDMI-A-1/status"
 [[ -z $(gpu_order "$sys" "$dev") ]]
 [[ $(export AQ_DRM_DEVICES=old; launch_session "" bash -c 'echo "${AQ_DRM_DEVICES-auto}"') == auto ]]
+# Exercise the actual retry loop without sending fixture messages to journald.
+log_session() { printf '%s\n' "$1" >&2; }
+(sleep 0.45; echo connected > "$sys/card10-HDMI-A-1/status") &
+writer=$!
+order=$(wait_gpu_order "$sys" "$dev" 2>"$HOME/delayed.log")
+wait "$writer"
+[[ $order == "$dev/card10:$dev/card1" ]]
+grep -q 'card10-HDMI-A-1 connected' "$HOME/delayed.log"
+
+# Run timeout cases concurrently. A stale inherited order must never survive.
+check_fallback() {
+    local root=$1 expected=$2 result start=$SECONDS
+    result=$(wait_gpu_order "$root/drm" "$root/dev" 2>"$root/log")
+    [[ -z $result && $((SECONDS - start)) -ge 4 && $((SECONDS - start)) -le 6 ]]
+    grep -qF "$expected" "$root/log"
+    [[ $(export AQ_DRM_DEVICES=old; launch_session "$result" bash -c 'echo "${AQ_DRM_DEVICES-auto}"') == auto ]]
+}
+for fixture in laptop missing-amd missing-nvidia; do
+    mkdir "$HOME/$fixture"
+    cp -r "$sys" "$dev" "$HOME/$fixture/"
+done
+echo disconnected > "$HOME/laptop/drm/card10-HDMI-A-1/status"
+unlink "$HOME/missing-amd/dev/card1"
+unlink "$HOME/missing-nvidia/dev/card10"
+check_fallback "$HOME/laptop" 'no connected HDMI' &
+laptop=$!
+check_fallback "$HOME/missing-amd" 'AMD DRM card unavailable' &
+noamd=$!
+check_fallback "$HOME/missing-nvidia" 'NVIDIA DRM card unavailable' &
+nonv=$!
+wait "$laptop"
+wait "$noamd"
+wait "$nonv"
 echo connected > "$sys/card10-HDMI-A-1/status"
 unlink "$dev/card1"
 [[ -z $(gpu_order "$sys" "$dev") ]]

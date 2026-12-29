@@ -6,7 +6,26 @@ local menu     = "bash ~/NOIR/grace/control menu"
 -- Applications & window controls
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + D",      hl.dsp.exec_cmd(menu))
-hl.bind(mainMod .. " + Q",      hl.dsp.window.close())
+hl.bind(mainMod .. " + Q", function()
+    local w = hl.get_active_window()
+    if w and w.address:match("^0x%x+$") then
+        hl.exec_cmd(("python3 ~/NOIR/config/hypr/quit_app.py %d %s"):format(w.pid, w.address))
+    end
+end)
+
+-- A title-bar close can unmap a tray app without going through Super+Q.
+local trayApps = {
+    ["org.telegram.desktop"] = "telegram", telegramdesktop = "telegram",
+    ["telegram-desktop"] = "telegram", spotify = "spotify",
+    ["com.spotify.client"] = "spotify", steam = "steam",
+}
+hl.on("window.close", function(w)
+    local app = trayApps[w.class:lower()] or trayApps[w.initial_class:lower()]
+    if app and w.pid > 0 then
+        hl.exec_cmd(("python3 ~/NOIR/config/hypr/quit_app.py --closed %d %s"):format(w.pid, app))
+    end
+end)
+
 hl.bind(mainMod .. " + F",      hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }))
 hl.bind(mainMod .. " + V",      hl.dsp.window.float({ action = "toggle" }))
 hl.bind(mainMod .. " + P",      hl.dsp.window.pseudo())
@@ -122,10 +141,6 @@ hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"),       { locked = tr
 hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd("playerctl previous"),   { locked = true })
-
--- Minimize / restore windows using a hidden scratchpad
-hl.bind(mainMod .. " + Shift + S", hl.dsp.window.move({ workspace = "special:minimized" }))
-hl.bind(mainMod .. " + S",         hl.dsp.workspace.toggle_special("minimized"))
 
 -- NOIR screenshots (region & fullscreen -> clipboard + ~/Pictures/Screenshots)
 hl.bind("Print",                    hl.dsp.exec_cmd("noir-shot region"))

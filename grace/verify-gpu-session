@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Read-only verification in the current Hyprland session. Run after login
+# before changing the monitor layout or connecting/disconnecting HDMI.
+set -euo pipefail
+dir=$(cd "$(dirname "$0")" && pwd)
+source "$dir/gpu-session"
+pid=$(hyprctl instances -j | jq -er '.[] | select(.instance == env.HYPRLAND_INSTANCE_SIGNATURE) | .pid')
+session= order=
+while IFS= read -r -d '' field; do
+    case $field in
+        DESKTOP_SESSION=*) session=${field#*=} ;;
+        AQ_DRM_DEVICES=*) order=${field#*=} ;;
+    esac
+done < "/proc/$pid/environ"
+
+probe_gpus /sys/class/drm /dev/dri expected detail
+monitors=$(hyprctl monitors -j)
+scanout=$(hyprctl getoption -j render:direct_scanout | jq -er '.int')
+cursor=$(hyprctl getoption -j cursor:no_hardware_cursors | jq -er '.int')
+printf 'Hyprland PID %s, login entry %s\n' "$pid" "${session:-unknown}"
+printf 'Detection now: %s\nRunning AQ_DRM_DEVICES: %s\n' "$detail" "${order:-unset}"
+printf 'direct_scanout=%s no_hardware_cursors=%s\n' "$scanout" "$cursor"
+jq -r '.[] | "\(.name) \(.width)x\(.height) @ \(.refreshRate) Hz, hardware cursor=\(.hardwareCursorsInUse)"' <<< "$monitors"
+
+failed=0
+fail() { echo "FAIL: $*" >&2; failed=1; }
+cmp -s "$dir/gpu-session" /usr/local/bin/noir-nvidia-first || fail "Installed wrapper differs from the repository"
+[[ ${session##*/} == hyprland-noir-nvidia.desktop ]] || fail "Select Hyprland (NOIR NVIDIA-first) at login"
+[[ $scanout == 0 ]] || fail "Direct scanout should be disabled"
+if [[ $expected ]]; then
+    [[ $order == "$expected" ]] || fail "Expected $expected with HDMI awake at login"
+    log="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.log"
+    if [[ -r $log ]] && grep -qF 'becomes primary drm' "$log"; then
+        grep -qF "gpu ${expected%%:*} becomes primary drm" "$log" || fail "Compositor log shows a different primary GPU"
+    fi
+    [[ $cursor == 0 ]] || fail "Hardware cursor preference was not applied"
+    jq -e 'any(.[]; (.name | startswith("HDMI-")) and .hardwareCursorsInUse)' <<< "$monitors" >/dev/null ||
+        fail "No active HDMI output with hardware cursor"
+    if ! jq -e 'length == 1 and .[0].name == "HDMI-A-1" and .[0].transform == 0' <<< "$monitors" >/dev/null; then
+        echo 'Evrima requires unrotated, external-only HDMI-A-1 for its display switch.'
+    fi
+else
+    [[ -z $order ]] || fail "Automatic fallback expected for this layout at login"
+fi
+if (( failed )); then
+    echo 'Inspect login decisions with journalctl -b -t noir-nvidia-first' >&2
+    exit 1
+fi
+echo "PASS: GPU selection matches the current layout (${expected:-automatic fallback})"

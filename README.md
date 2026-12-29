@@ -16,6 +16,7 @@ with an optional amber CRT filter and matching pixel cursors.
 | Super + Shift + H | Toggle live CRT and amber cursors in GRACE |
 | Super + D | Open the launcher with Margit artwork in GRACE |
 | Super + Return | Launch a terminal using the current theme |
+| Super + Q | Request app quit or close the focused window. Games and Steam require confirmation. |
 | Super + L | Lock the desktop |
 
 **The live filter also affects fullscreen games and video.** Turn it off with
@@ -24,6 +25,42 @@ For static phosphor, keep the filter enabled and run `hyprctl noir-crt scan off`
 Use `hyprctl noir-crt scan on` to bring back the moving band.
 
 ![GRACE amber pixel cursors shown enlarged](docs/grace-cursors.png)
+
+### Quitting an application
+
+Focus the app and press **Super + Q** in NOIR or GRACE. Reopen a tray-only
+app first. When the last Telegram, Spotify or Steam window disappears,
+Hyprland also checks once after 1.5 seconds, including for title-bar closes
+and hiding to the tray. It leaves the app alone if a window remains or
+reopens. Steam still requires confirmation and the safety checks below.
+There is no polling or background watcher.
+
+- **Steam** checks for games, the Evrima guard, pending downloads, staging
+  and Steam Cloud activity. Recent log writes block the request for 90 seconds.
+  If the checks pass, confirm in Zenity within 30 seconds. Cancel is the default.
+  The helper checks again before requesting `steam -shutdown`.
+  Steam's logs and manifests can lag or leave stale entries. Confirm only when
+  all games have exited, downloads are finished and cloud saves are up to date.
+  If blocked, inspect Steam and use its Exit menu when safe.
+- **Games** identified by Hyprland game content, Steam game IDs or window
+  classes (including Evrima) prompt before closing. Cancel is the default.
+  Confirm within 30 seconds to send a normal close request to the original
+  game window if it still has focus. Steam stays running. Games without
+  recognized markers receive the ordinary window close.
+- **Discord** receives a normal close. Disable minimize-to-tray
+  (`MINIMIZE_TO_TRAY=false`) for its main window to quit Discord.
+- **Telegram Desktop** uses the Flatpak's `-quit` action on Super + Q.
+  If closing leaves it in the tray, the helper selects **Quit Telegram**
+  on the same running instance. This fallback expects the English menu label.
+- **Spotify** gets an [MPRIS Quit request](https://specifications.freedesktop.org/mpris/latest/Media_Player.html)
+  when it reports `CanQuit`. Otherwise the shortcut closes the original window
+  if still focused. Disable minimize-to-tray to exit on close.
+- **Other apps** receive a normal window close. Other windows stay open
+  and the app controls any save prompts.
+
+The helper runs on demand. It uses Python 3, `notify-send`, `busctl` and
+Zenity for Steam and game confirmation. Run `python3 -m unittest config.hypr.test_quit_app`
+from the repository root to test with simulated quit actions.
 
 ## Multi-Monitor Architecture (Stage 4 Baseline)
 

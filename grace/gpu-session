@@ -2,8 +2,10 @@
 # NOIR optional GPU session v1
 set -eu
 
-gpu_order() {
-    local sys=$1 dev=$2 card node vendor status amd= nvidia=
+probe_gpus() {
+    local sys=$1 dev=$2 card node vendor status state amd= nvidia= connector=
+    local -n selected=$3 reason=$4
+    selected=
     for card in "$sys"/card[0-9]*; do
         [[ ${card##*/} =~ ^card[0-9]+$ ]] || continue
         node="$dev/${card##*/}"
@@ -12,16 +14,60 @@ gpu_order() {
         case $vendor in
             0x1002) amd=$node ;;
             0x10de)
+                [[ -z $connector ]] || continue
+                nvidia=$node
                 for status in "$card"-HDMI-A-*/status; do
-                    if [[ -r $status && $(<"$status") == connected ]]; then
-                        nvidia=$node
+                    if [[ -r $status ]] && read -r state < "$status" && [[ $state == connected ]]; then
+                        connector=${status%/status}
+                        break
                     fi
                 done ;;
         esac
     done
-    if [[ $amd && $nvidia ]]; then
-        printf '%s:%s\n' "$nvidia" "$amd"
+    if [[ ! $nvidia ]]; then
+        reason="NVIDIA DRM card unavailable"
+    elif [[ ! $amd ]]; then
+        reason="AMD DRM card unavailable"
+    elif [[ ! $connector ]]; then
+        reason="no connected HDMI output on $nvidia"
+    else
+        selected="$nvidia:$amd"
+        reason="${connector##*/} connected"
     fi
+}
+
+gpu_order() {
+    local order detail
+    probe_gpus "$1" "$2" order detail
+    printf '%s' "$order"
+}
+
+log_session() {
+    logger --socket-errors=on -t noir-nvidia-first -- "$1" 2>/dev/null ||
+        printf 'noir-nvidia-first: %s\n' "$1" >&2
+}
+
+wait_gpu_order() {
+    # Linux uptime is monotonic, in seconds with two fractional digits.
+    # Include probing time in the five-second login budget.
+    local now deadline remaining delay order detail attempt=0
+    read -r now _ < /proc/uptime
+    deadline=$((10#${now/./} + 500))
+    while :; do
+        (( ++attempt ))
+        probe_gpus "$1" "$2" order detail
+        if [[ $order ]]; then
+            log_session "$detail; AQ_DRM_DEVICES=$order (probe $attempt)"
+            printf '%s\n' "$order"
+            return 0
+        fi
+        read -r now _ < /proc/uptime
+        remaining=$((deadline - 10#${now/./}))
+        (( remaining > 0 )) || break
+        printf -v delay '0.%02d' "$((remaining < 20 ? remaining : 20))"
+        sleep "$delay" || break
+    done
+    log_session "Automatic GPU fallback after $attempt probes: $detail; AQ_DRM_DEVICES unset"
 }
 
 launch_session() {
@@ -36,11 +82,12 @@ launch_session() {
 wrapper=/usr/local/bin/noir-nvidia-first
 sessions=/usr/share/wayland-sessions
 entry=$sessions/hyprland-noir-nvidia.desktop
-order=$(gpu_order /sys/class/drm /dev/dri)
 if [[ ${0##*/} == noir-nvidia-first ]]; then
+    order=$(wait_gpu_order /sys/class/drm /dev/dri)
     launch_session "$order" "$@"
 fi
 
+order=$(gpu_order /sys/class/drm /dev/dri)
 case ${1:-status} in
 status)
     echo "Next NVIDIA-first login: ${order:-automatic}"

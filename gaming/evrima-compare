@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Passive, finite Evrima comparison. Never starts or controls the game."""
+import argparse
+import datetime as dt
+import json
+from pathlib import Path
+import re
+import statistics as stats
+import subprocess
+import time
+
+ROOT = Path.home() / ".local/state/evrima-profile/quality"
+LOG = Path.home() / (".steam/root/steamapps/compatdata/376210/pfx/drive_c/users/"
+                     "steamuser/AppData/Local/TheIsle/Saved/Logs/TheIsle.log")
+STAMP = re.compile(r"^\[(\d{4}\.\d\d\.\d\d-\d\d\.\d\d\.\d\d:\d+)\]\[ *(\d+)\]")
+DLSS = re.compile(r"Creating +NGX DLSS Feature +SrcRect=.*?->(\d+x\d+).*?DestRect=.*?->(\d+x\d+)")
+
+
+def summarize(log, start, end):
+    # Use only closely spaced frame counters. Never infer per-frame latency.
+    mode = None
+    prev = None
+    blocks = {}
+    with log.open(errors="replace") as stream:
+        for line in stream:
+            m = STAMP.match(line)
+            if not m:
+                continue
+            stamp = dt.datetime.strptime(m[1], "%Y.%m.%d-%H.%M.%S:%f")
+            t = stamp.replace(tzinfo=dt.timezone.utc).timestamp()
+            if t > end:
+                break
+            if d := DLSS.search(line):
+                mode = " -> ".join(d.groups())
+                if t >= start:
+                    raise ValueError("DLSS changed inside sample")
+            if t < start:
+                continue
+            # Loading and network stalls are excluded by resetting the frame
+            # counter baseline. Telemetry remains useful across transitions.
+            if "LogLoad: LoadMap:" in line or "Very long time between ticks" in line:
+                prev = None
+                continue
+            n = int(m[2])
+            if prev:
+                gap, frames = t - prev[0], (n - prev[1]) % 1000
+                if frames == 0:
+                    continue
+                if gap > 0 and gap <= 1 and frames <= 200:
+                    bucket = blocks.setdefault(int((prev[0] - start) // 5), [0, 0])
+                    bucket[0] += frames
+                    bucket[1] += gap
+            prev = (t, n)
+    covered = sum(x[1] for x in blocks.values())
+    window = max(0.0, min(end, prev[0] if prev else end) - start)
+    print("DLSS:", mode or "unverified", "  Counter coverage: %.1f%%" % (100*covered/(end-start)))
+    if covered < 5:
+        print("Sparse engine frame counters. FPS unavailable from log; telemetry was preserved.")
+        return
+    rates = sorted(n / seconds for n, seconds in blocks.values() if seconds >= 4)
+    print("Engine FPS estimate: %.2f" % (sum(x[0] for x in blocks.values()) / covered))
+    if len(rates) >= 10:
+        print("Five-second FPS p10 / median: %.1f / %.1f" %
+              (rates[int(len(rates)*.1)], stats.median(rates)))
+
+
+def record(label):
+    if not LOG.is_file():
+        raise SystemExit("No Evrima log found.")
+    print("Return to the warmed game now. Recording starts in 30 seconds and lasts 120 seconds.", flush=True)
+    time.sleep(30)
+    clients = json.loads(subprocess.check_output(["hyprctl", "activewindow", "-j"]))
+    if clients.get("class", "").lower() not in ("steam_app_376210", "theisleclient-win64-shipping.exe") or clients.get("size") != [1920, 1080]:
+        raise SystemExit("Expected focused Evrima at 1920x1080.")
+    start = time.time()
+    log_start = LOG.stat().st_size
+    output = subprocess.check_output(["nvidia-smi", "dmon", "-i", "0", "-s", "pucmt",
+                                      "-c", "120", "-d", "1"], text=True, timeout=150)
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = ROOT / f"{int(start)}-{label}.txt"
+    with path.open("x") as out:
+        out.write(output)
+    print(path)
+    columns = output.splitlines()[0].split()[1:]
+    samples = [dict(zip(columns, l.split())) for l in output.splitlines() if l.strip() and not l.startswith("#")]
+    for name in ("pwr", "gtemp", "sm", "pclk", "fb", "rxpci", "txpci"):
+        values = [float(r[name]) for r in samples if r.get(name, "-") != "-"]
+        if values:
+            print(name, "mean %.1f peak %.1f" % (stats.mean(values), max(values)))
+    # Analyze only lines appended during this recording. Copy to memory so
+    # later rotations cannot discard transition or frame-counter evidence.
+    appended = LOG.read_bytes()[log_start:]
+    snapshot = ROOT / f"{int(start)}-{label}-game.log"
+    snapshot.write_bytes(appended)
+    summarize(snapshot, start, start + 120)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("leg", choices=["A1", "B", "A2", "history"])
+    args = parser.parse_args()
+    if args.leg == "history":
+        historical = ROOT.parent / "hdmi120-20261220-122639/TheIsle.log"
+        start = dt.datetime(2026, 12, 20, 7, 1, 30, tzinfo=dt.timezone.utc).timestamp()
+        summarize(historical, start, start + 660)
+    else:
+        record(args.leg)
